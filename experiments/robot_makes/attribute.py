@@ -270,6 +270,13 @@ def trace_back(pts, alliance, roster, last, back_s=1.0, keep_s=1.5):
     return None
 
 
+def roster_of(roster, al):
+    """The alliance's teams, whichever way the roster is given."""
+    if isinstance(roster, dict) and al in roster:
+        return [int(t) for t in roster[al]]
+    return sorted(int(t) for t, a in roster.items() if a == al)
+
+
 def appearance_names(cfg, roster, reads):
     """frame -> {team: box}: every robot detection named by a classifier on
     ResNet-18 embeddings, trained on this match's own bumper reads (97.3%
@@ -291,18 +298,36 @@ def appearance_names(cfg, roster, reads):
     y = np.array([lab[i].most_common(1)[0][0] for i in idx])
     clf = LogisticRegression(max_iter=2000, C=2.0).fit(X[idx], y)
     P = clf.predict_proba(X)
-    teams = list(clf.classes_)
+    teams = [int(t) for t in clf.classes_]
     out = defaultdict(dict)
     frames = defaultdict(list)
     for i, r in enumerate(M):
         frames[int(r[0])].append(i)
-    for f, ii in frames.items():
-        cost = -np.log(P[ii] + 1e-6)
-        r, c = linear_sum_assignment(cost)
-        for a, b in zip(r, c):
-            if P[ii[a], b] >= 0.5:
-                m = M[ii[a]]
-                out[f][int(teams[b])] = (float(m[1]), float(m[2]), float(m[3]), float(m[4]))
+    # Each box chooses only among its own alliance (the bumper colour is the
+    # detector's class), and a team the bumper reads almost never saw is
+    # named by elimination: E1's 868 had 13 reads against 151-267 for the
+    # others, the classifier called it 2046/2910 every time (0 of 13), and
+    # 868 was credited nothing.
+    for al, k in (("blue", 1), ("red", 2)):
+        ts = roster_of(roster, al)
+        col = [teams.index(t) if t in teams else None for t in ts]
+        for f, ii in frames.items():
+            ii = [i for i in ii if int(M[i, 5]) == k]
+            if not ii:
+                continue
+            Q = np.array([[P[i, c] if c is not None else 0.0 for c in col] for i in ii])
+            Q = Q / np.maximum(Q.sum(1, keepdims=True), 1e-9)
+            r, c = linear_sum_assignment(-np.log(Q + 1e-6))
+            sure = {a: b for a, b in zip(r, c) if Q[a, b] >= 0.5}
+            for a, b in zip(r, c):
+                ok = a in sure
+                # elimination: every other team of the alliance is named with
+                # confidence in this frame, so this box is the one left over
+                if not ok and len(ts) - 1 == sum(1 for x in sure if x != a):
+                    ok = True
+                if ok:
+                    m = M[ii[a]]
+                    out[f][ts[b]] = (float(m[1]), float(m[2]), float(m[3]), float(m[4]))
     # hold each name for the two frames until the next embedded frame
     full = {}
     for f, d in out.items():

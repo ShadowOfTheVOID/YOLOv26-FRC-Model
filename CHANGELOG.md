@@ -40,6 +40,13 @@ the build rather than publishing an empty release.
   out, on crops whose bumper was readable. A shot is a ball that reaches a hub, walked back
   to the first robot of that alliance on its path. On Einstein 8 it credits 85% of makes;
   by eye, 6 of 8 random shots went to the right robot. No per-robot truth yet; not in run.py.
+  Einstein 1 (second match): naming 93.2% held out, but 868's bumper was read 13 times
+  (others 53-267) and it was never named -- 0 makes. Boxes now choose only within their bumper
+  colour, and a box is the alliance's third team when the other two are named in that frame
+  (elimination): 868 gets 27.5. That change moved up to ~50 makes between robots on Einstein 8
+  (1323 145 -> 97, 254 206 -> 244), the size of the method's uncertainty without a hand count.
+  Look-alikes (`pool.py`: both matches' red robots in one classifier, as if one alliance):
+  254 vs 9470 96.9% held out; 254 was called 9470 3 times of 150.
 
 ## v0.6.0 — 2026-11-18
 
