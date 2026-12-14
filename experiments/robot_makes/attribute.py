@@ -141,6 +141,12 @@ def run(cfg, out=None, window=(0.2, 2.0), rename=False):
     rob_trk = BallTracker(start_conf=0.3, max_missing=int(0.5 * fps), gate_sizes=0.8)
     ball_trk = BallTracker(start_conf=0.25, max_missing=15, new_gate_sizes=4.0)
     ident = appearance_names(cfg, roster, reads, cfg.get("gap_s", 3.0), fps) if cfg.get("emb") else None
+    if cfg.get("fill"):
+        # robots followed through detector gaps by robot_fill.py (template
+        # tracking between namings): 66-80% of frames per robot on E8 vs 24-52%
+        ident = defaultdict(dict)
+        for f, tm, x1, y1, x2, y2, src, sc in np.load(cfg["fill"]):
+            ident[int(f)][int(tm)] = (float(x1), float(y1), float(x2), float(y2))
     votes = defaultdict(Counter)
     colour = defaultdict(Counter)
     last = {}                                 # team -> (box, t)
@@ -180,6 +186,13 @@ def run(cfg, out=None, window=(0.2, 2.0), rename=False):
                 continue
             for a, z in zones.items():
                 if inside(z, p):
+                    # A shot is lobbed ABOVE the hub and drops in. Balls rolling
+                    # or bouncing beside it start inside a robot parked there
+                    # (E1: 5940 against the red hub took 49% of red's shots,
+                    # mostly loose balls by eye) and never get above its top.
+                    hx, hy, hw, hh = hubs[a]
+                    if cfg.get("apex", False) and min(q[1][1] for q in tr["pts"]) > hy - 0.5 * hh:
+                        continue
                     tr["done"] = True
                     p0 = tr["pts"][0][1]
                     # a ball that starts in an OPPOSING robot (a hopper parked
@@ -347,7 +360,7 @@ def roster_of(roster, al):
     return sorted(int(t) for t, a in roster.items() if a == al)
 
 
-def appearance_names(cfg, roster, reads, gap_s=3.0, fps=60.0):
+def appearance_names(cfg, roster, reads, gap_s=3.0, fps=60.0, hold=True):
     """frame -> {team: box}: every robot detection named by a classifier on
     ResNet-18 embeddings, trained on this match's own bumper reads (97.3%
     within-alliance on 10 s blocks held out, E8). One box per team a frame:
@@ -398,6 +411,8 @@ def appearance_names(cfg, roster, reads, gap_s=3.0, fps=60.0):
                 if ok:
                     m = M[ii[a]]
                     out[f][ts[b]] = (float(m[1]), float(m[2]), float(m[3]), float(m[4]))
+    if not hold:
+        return dict(out)
     # hold each name for the two frames until the next embedded frame
     full = defaultdict(dict)
     for f, d in out.items():

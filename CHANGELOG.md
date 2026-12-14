@@ -61,6 +61,12 @@ the build rather than publishing an empty release.
   A robot seen twice within 3 s is now filled in between: E8 shots with a shooter 331 -> 413,
   OPR share error 6.5%. Longer gaps named more (6 s, 10 s) without improving that. Tried and
   dropped: a stricter hub mouth (7.9%), counting balls fired up out of robots (16.9%).
+  `robot_fill.py` follows each named robot through detector gaps by template matching (cfg
+  "fill"; off by default): coverage 24-52% -> 55-73% of frames (868 4% -> 52%), 96-98% on
+  held-out namings, with overlapping boxes of two teams resolved (trackers slid onto
+  neighbours: 5940 and 7407 stacked on 9470). More shots named (E8 413 -> 478), but OPR share
+  error 6.5% -> 8.5%, and by eye most shots it gave 5940 (parked against the red hub) were
+  loose balls or unclear. `apex` (cfg, off): the ball must rise above the hub's top -- 9.4%.
 
 ## v0.6.0 — 2026-11-18
 
