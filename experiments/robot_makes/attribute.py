@@ -1,0 +1,336 @@
+"""Who made each counted ball: per-robot makes for scouting (offline).
+
+EXPERIMENTAL. Not wired into run.py. Measured on Einstein 8 only (2026-12-14),
+by eye on 12 random shots: about half credited to the right robot.
+
+Pipeline (each step cached, so it can be re-run): detections every frame
+(cache_dets.py, scout_relabel.pt) -> bumper reads every 15th frame
+(ocr_pass.py, RapidOCR) -> makes from the colour counter (count_recording,
+timestamped) -> this.
+
+What was tried on E8 and how it went, in order:
+  * ShotCounter on model tracks: 179/143 of 653/581 balls reached a hub, 36
+    credited to a robot. The model finds ~2.7 of 6 robots per frame among
+    ~400 fuel detections, so the shooter is rarely seen at launch.
+  * Makes from the colour counter (591/553) credited to launches before
+    them, robots as three fixed slots per alliance: slots swapped robots
+    within 2 s when partners worked side by side.
+  * "A ball that leaves a robot" as the launch: mostly hopper balls riding a
+    robot that drives away from the camera, and balls pushed while intaking.
+  * Identity from bumper numbers (RapidOCR on robot crops, matched to the
+    six-team roster, upside-down reads turned): ~1,200 reads a match, names
+    right in most frames checked; elimination (teams claimed elsewhere are
+    out, bumper colour must match) names unread tracks.
+  * Shots as flights that REACH a hub, walked back to the first robot of
+    that alliance on their path (this version): 405 flights, 89% of makes
+    credited (blue 85, red 41 unattributed). By eye, the shot is usually
+    found; the name is wrong when same-alliance robots crowd their hub
+    (8613 / 6800 / 254 on E8).
+  * Renaming each shot from reads on that spot (rename=True): fixed none of
+    the wrong ones, broke one right one -- off by default.
+
+Needed before trusting it: per-robot truth for one match (a hand count, or
+the team's own scouting entries), then measure, not eyeball.
+
+Makes: colour counter (timestamped). Robots: short tracks (BallTracker on
+robot boxes), each named by OCR votes against the six-team roster; a track
+nobody has read is named by elimination (teams visibly claimed elsewhere are
+out) and then by the nearest last-seen position. Launches: a ball that
+leaves a robot -- clear of its box, moving a robot-width by itself AND
+relative to the robot, upward -- or a ball first seen in the air, walked
+back along its path to a robot. A make is credited to launches in the 0.2-2 s
+before it that head toward that hub.
+"""
+import json
+import math
+import sys
+from collections import Counter, defaultdict
+
+import numpy as np
+
+sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parents[2]))
+from tbavid.trackvis import BallTracker   # noqa: E402
+
+TOP_Y = 690
+RECENT_S = 1.0
+
+
+def _c(b):
+    return ((b[0] + b[2]) / 2, (b[1] + b[3]) / 2)
+
+
+def grow(b, p):
+    w, h = b[2] - b[0], b[3] - b[1]
+    return (b[0] - p * w, b[1] - p * h, b[2] + p * w, b[3] + p * h)
+
+
+def inside(b, pt):
+    return b[0] <= pt[0] <= b[2] and b[1] <= pt[1] <= b[3]
+
+
+def lev(a, b):
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        cur = [i]
+        for j, cb in enumerate(b, 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (ca != cb)))
+        prev = cur
+    return prev[-1]
+
+
+FIX = str.maketrans({"S": "5", "s": "5", "O": "0", "o": "0", "I": "1", "l": "1", "B": "8", "Z": "2", "G": "6"})
+
+
+# A bumper on the far side of a robot facing away is read upside down:
+# "S90h" is 4065, "0089" is 6800, "E198" is 8613 (E8 reads).
+UPSIDE = {"0": "0", "1": "1", "2": "2", "5": "5", "S": "5", "6": "9", "9": "6",
+          "8": "8", "E": "3", "h": "4", "L": "7", "Z": "2"}
+
+
+def to_team(text, roster):
+    """A bumper read -> a roster team, or None. Tried as read and turned
+    180 degrees."""
+    a = _to_team(text, roster)
+    if a is not None:
+        return a
+    if all(ch in UPSIDE for ch in text) and len(text) >= 3:
+        return _to_team("".join(UPSIDE[ch] for ch in reversed(text)), roster)
+    return None
+
+
+def _to_team(text, roster):
+    """One wrong character allowed on 4-digit numbers, none on shorter ones
+    (254 vs 2540 must not merge)."""
+    t = "".join(ch for ch in text.translate(FIX) if ch.isdigit())
+    if not t:
+        return None
+    best = []
+    for team in roster:
+        s = str(team)
+        d = lev(t, s)
+        if d == 0 or (d == 1 and len(s) >= 4 and len(t) >= 3):
+            best.append((d, team))
+    best.sort()
+    if not best or (len(best) > 1 and best[0][0] == best[1][0]):
+        return None
+    return best[0][1]
+
+
+def run(cfg, out=None, window=(0.2, 2.0), rename=False):
+    fps = cfg["fps"]
+    roster = {int(t): a for a, ts in cfg["roster"].items() for t in ts}
+    d = np.load(cfg["dets"])
+    n = int(d[:, 0].max()) + 1
+    by = [[] for _ in range(n)]
+    for f, x1, y1, x2, y2, c, k in d:
+        if (y1 + y2) / 2 < TOP_Y:
+            by[int(f)].append(((float(x1), float(y1), float(x2), float(y2)), float(c), int(k)))
+    reads = defaultdict(list)                 # frame -> [(box, team, score)]
+    for f, x1, y1, x2, y2, text, sc in json.load(open(cfg["ocr"])):
+        team = to_team(text, roster)
+        if team is not None:
+            reads[int(f)].append(((x1, y1, x2, y2), team, sc))
+
+    rob_trk = BallTracker(start_conf=0.3, max_missing=int(0.5 * fps), gate_sizes=0.8)
+    ball_trk = BallTracker(start_conf=0.25, max_missing=15, new_gate_sizes=4.0)
+    votes = defaultdict(Counter)              # robot track -> team -> score
+    colour = defaultdict(Counter)             # robot track -> alliance (bumper class) votes
+    last = {}                                 # team -> (box, t)
+    hist = []
+    balls = {}
+    launches = []
+    hubs = {a: tuple(v) for a, v in cfg["hubs"].items()}
+    hub_c = {a: (x + w / 2, y + h / 2) for a, (x, y, w, h) in hubs.items()}
+    # where a shot arrives: the hub box, half a hub wider each side and above
+    zones = {a: (x - w / 2, y - h, x + w * 1.5, y + h) for a, (x, y, w, h) in hubs.items()}
+    named_by = Counter()
+
+    for f in range(n):
+        t = f / fps
+        rdets = [(b, c) for b, c, k in by[f] if k > 0]
+        got = rob_trk.update(rdets)            # tid -> box
+        cls_of = {tuple(b): k for b, c, k in by[f] if k > 0}
+        for tid, b in got.items():
+            k = cls_of.get(tuple(b))
+            if k:
+                colour[tid]["blue" if k == 1 else "red"] += 1
+        for box, team, sc in reads.get(f, []):
+            for tid, b in got.items():
+                if max(abs(b[i] - box[i]) for i in range(4)) < 2:
+                    votes[tid][team] += sc
+        # name every visible track: votes first, strongest claim wins a team
+        claims = sorted(((v.most_common(1)[0][1], tid, v.most_common(1)[0][0])
+                         for tid, v in votes.items() if tid in got and v), reverse=True)
+        names, taken = {}, set()
+        for _, tid, team in claims:
+            if team not in taken:
+                names[tid] = (team, "read")
+                taken.add(team)
+        # unread tracks: elimination, then nearest last-seen
+        for tid, b in got.items():
+            if tid in names:
+                continue
+            al = colour[tid].most_common(1)[0][0] if colour[tid] else None
+            free = [tm for tm in roster if tm not in taken and tm in last
+                    and (al is None or roster[tm] == al)]
+            if not free:
+                continue
+            dist, tm = min((math.dist(_c(last[tm][0]), _c(b)), tm) for tm in free)
+            if dist < 1.5 * (b[2] - b[0]) + 200 * (t - last[tm][1]):
+                names[tid] = (tm, "eliminated")
+                taken.add(tm)
+        for tid, (tm, how) in names.items():
+            last[tm] = (got[tid], t)
+            named_by[how] += 1
+        visible = {tm: got[tid] for tid, (tm, _) in names.items()}
+        for tm, (b, ts) in last.items():
+            hist.append((f, tm, *b, tm in visible))
+
+        for tid, b in ball_trk.update([(b, c) for b, c, k in by[f] if k == 0]).items():
+            p = _c(b)
+            tr = balls.get(tid)
+            if tr is None:
+                balls[tid] = {"t0": t, "pts": [(t, p)], "done": False,
+                              "start_in": any(inside(z, p) for z in zones.values())}
+                continue
+            tr["pts"].append((t, p))
+            if tr["done"] or tr["start_in"]:
+                continue
+            for a, z in zones.items():
+                if inside(z, p):
+                    tr["done"] = True
+                    if len(tr["pts"]) >= 6:
+                        who = trace_back(tr["pts"], a, roster, last)
+                        if who is not None:
+                            launches.append([tr["t0"], who[0], who[1], who[2], a])
+                    break
+        if f % 600 == 0:
+            for tid in [k for k, v in balls.items() if t - v["pts"][-1][0] > 1.0]:
+                del balls[tid]
+
+    # makes, credited to launches heading at that hub
+    col = json.load(open(cfg["colour"]))
+    makes, prev = [], {"red": 0, "blue": 0}
+    for t, red, blue in col["timeline"]:
+        for a, v in (("red", red), ("blue", blue)):
+            makes += [(t, a)] * max(0, v - prev[a])
+            prev[a] = max(prev[a], v)
+    renamed = Counter()
+    for l in (launches if rename else []):
+        f0 = int(round(l[0] * fps))
+        vote = Counter()
+        for f in range(f0 - int(0.5 * fps), f0 + int(0.5 * fps) + 1):
+            for box, team, sc in reads.get(f, []):
+                if roster[team] == l[4] and inside(grow(box, 0.15), l[3]):
+                    vote[team] += sc
+        if vote:
+            team = vote.most_common(1)[0][0]
+            renamed["confirmed" if team == l[1] else "renamed"] += 1
+            l[1] = team
+        else:
+            renamed["no_read"] += 1
+    launches.sort(key=lambda l: l[0])
+    lt = np.array([l[0] for l in launches])
+    credit, unattributed = defaultdict(float), Counter()
+    for t, a in makes:
+        lo, hi = np.searchsorted(lt, t - window[1]), np.searchsorted(lt, t - window[0])
+        cands = [launches[i][1] for i in range(lo, hi) if launches[i][4] == a]
+        if not cands:
+            unattributed[a] += 1
+            continue
+        for team in cands:
+            credit[team] += 1.0 / len(cands)
+    res = {"makes": {a: sum(1 for _, x in makes if x == a) for a in ("blue", "red")},
+           "credit": {str(k): round(v, 1) for k, v in sorted(credit.items(), key=lambda kv: (roster[kv[0]], kv[0]))},
+           "unattributed": dict(unattributed), "launches": len(launches),
+           "how": dict(Counter(l[2] for l in launches)), "named": dict(named_by), "launch_names": dict(renamed)}
+    if out:
+        np.save(out.replace(".json", "_slots.npy"), np.array(hist, dtype=np.float32))
+        json.dump({"res": res, "launches": [(round(l[0], 3), l[1], l[2], [round(l[3][0]), round(l[3][1])])
+                                            for l in launches]}, open(out, "w"))
+    return res
+
+
+def trace_back(pts, alliance, roster, last, back_s=1.0, keep_s=1.5):
+    """Who shot a ball that reached `alliance`'s hub.
+
+    Walk the flight back from where it was first seen, along its first
+    frames' velocity, for up to `back_s`; the first robot of that alliance
+    (seen, or last seen within `keep_s`) whose grown box the path enters
+    shot it. Failing that, the alliance robot nearest the backward path,
+    if within one robot-width of it."""
+    t0, p0 = pts[0]
+    k = min(len(pts) - 1, 6)
+    t1, p1 = pts[k]
+    v = ((p1[0] - p0[0]) / (t1 - t0), (p1[1] - p0[1]) / (t1 - t0))
+    cands = [(tm, b) for tm, (b, ts) in last.items()
+             if roster[tm] == alliance and t0 - ts <= keep_s]
+    if not cands:
+        return None
+    for i in range(0, int(back_s * 60) + 1):
+        q = (p0[0] - v[0] * i / 60, p0[1] - v[1] * i / 60)
+        hits = [(math.dist(_c(b), q), tm) for tm, b in cands if inside(grow(b, 0.3), q)]
+        if hits:
+            return min(hits)[1], ("at_start" if i == 0 else "traced"), q
+    best = None
+    for tm, b in cands:
+        c = _c(b)
+        for i in range(0, int(back_s * 60) + 1, 3):
+            q = (p0[0] - v[0] * i / 60, p0[1] - v[1] * i / 60)
+            d = math.dist(c, q)
+            if best is None or d < best[0]:
+                best = (d, tm, b)
+    if best and best[0] <= (best[2][2] - best[2][0]):
+        return best[1], "near_path", _c(best[2])
+    return None
+
+
+def robot_at(p, t, last):
+    best = None
+    for tm, (b, ts) in last.items():
+        if t - ts <= RECENT_S and inside(grow(b, 0.3), p):
+            dd = math.dist(_c(b), p)
+            if best is None or dd < best[0]:
+                best = (dd, tm, _c(b))
+    return best
+
+
+def judge(tr, t, p, last, hub_boxes, launches):
+    dt = t - tr["t0"]
+    if tr["at"] is not None:
+        _, tm, rc0 = tr["at"]
+        b, _ = last[tm]
+        w = max(b[2] - b[0], 1.0)
+        if dt > 0.4:
+            tr["done"] = True
+            return
+        rc = _c(b)
+        own = (p[0] - tr["p0"][0], p[1] - tr["p0"][1])
+        rel = (own[0] - (rc[0] - rc0[0]), own[1] - (rc[1] - rc0[1]))
+        if (math.hypot(*own) >= w and math.hypot(*rel) >= w and own[1] < 0
+                and not inside(grow(b, 0.3), p)):
+            tr["done"] = True
+            v = (own[0] / max(dt, 1e-3), own[1] / max(dt, 1e-3))
+            launches.append((tr["t0"], tm, "from_robot", tr["p0"], v))
+        return
+    if dt < 0.1:
+        return
+    tr["done"] = True
+    if any(inside(hb, tr["p0"]) for hb in hub_boxes.values()):
+        return
+    (ta, pa), (tb, pb) = tr["pts"][0], tr["pts"][-1]
+    v = ((pb[0] - pa[0]) / (tb - ta), (pb[1] - pa[1]) / (tb - ta))
+    if math.hypot(*v) < 300:
+        return
+    for k in range(1, 37):
+        back = k / 60.0
+        q = (pa[0] - v[0] * back, pa[1] - v[1] * back)
+        hit = robot_at(q, ta, last)
+        if hit is not None:
+            launches.append((ta - back, hit[1], "traced", q, v))
+            return
+
+
+if __name__ == "__main__":
+    cfg = json.load(open(sys.argv[1]))
+    print(json.dumps(run(cfg, sys.argv[2] if len(sys.argv) > 2 else None), indent=1))
