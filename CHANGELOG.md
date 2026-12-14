@@ -67,6 +67,14 @@ the build rather than publishing an empty release.
   neighbours: 5940 and 7407 stacked on 9470). More shots named (E8 413 -> 478), but OPR share
   error 6.5% -> 8.5%, and by eye most shots it gave 5940 (parked against the red hub) were
   loose balls or unclear. `apex` (cfg, off): the ball must rise above the hub's top -- 9.4%.
+  Fine-tuning the detector on robot_fill's boxes (`robot_dataset.py`, first 60% of each match,
+  15 epochs CPU) moved held-out robot recall 0.59 -> 0.62 only -- and the 'missed' robots were
+  mostly not robots: robot_fill had drifted onto floor, a monitor stand, a person, a ramp. On
+  overview shots the detector finds nearly every visible robot. robot_fill now keeps a tracked
+  box only where the detector saw a robot within 15 frames: coverage 19-62%, OPR error 7.8%.
+  Naming whole robot tracks (`track_names`, cfg "tracks", off) was worse on held-out bumper reads
+  (`idcheck_tracks.py`: E8 97.3% per frame vs 92.4% per track; 6800 65%) because the robot
+  tracker swaps robots that pass close; voting over 2 crops each side gains <1 point.
 
 ## v0.6.0 — 2026-11-18
 

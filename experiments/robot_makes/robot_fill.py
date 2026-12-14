@@ -83,6 +83,24 @@ def fill(named, frames, max_gap, min_score):
     return out
 
 
+def confirm(full, dets, near_f=15, thr=0.3):
+    """Keep a tracked box only where the DETECTOR saw a robot there too (any
+    class, conf >= 0.1, IoU >= thr, within near_f frames). Without this the
+    template tracker drifted onto floor, a referees' monitor stand, a person
+    and a ramp once the robot left (seen in E1's held-out frames), and those
+    boxes took shots -- why filling the gaps made attribution worse."""
+    by = {}
+    for r in dets:
+        by.setdefault(int(r[0]), []).append(r[1:5])
+    for tm, d in full.items():
+        for f in [f for f, (b, src, sc) in d.items() if src == 2]:
+            b = d[f][0]
+            ok = any(iou(b, q) >= thr for g in range(f - near_f, f + near_f + 1) for q in by.get(g, ()))
+            if not ok:
+                del d[f]
+    return full
+
+
 def dedupe(full, thr=0.3):
     """Two robots cannot stand in one place. A tracker that slid onto a
     neighbour stayed there (E1 11-22 s: 5940's and 7407's boxes stacked on
@@ -129,7 +147,8 @@ def main():
     # held-out check: hide every 10th naming, track, see where it lands
     hid = {tm: seq[5::10] for tm, seq in named.items()}
     kept = {tm: [x for i, x in enumerate(seq) if (i - 5) % 10] for tm, seq in named.items()}
-    test = dedupe(fill(kept, frames, max_gap, min_score))
+    D0 = np.load(cfg["dets"]); D0 = D0[(D0[:, 6] > 0) & ((D0[:, 2] + D0[:, 4]) / 2 < TOP)]
+    test = dedupe(confirm(fill(kept, frames, max_gap, min_score), D0))
     hit = tot = cov = 0
     for tm, xs in hid.items():
         for f, b in xs:
@@ -137,7 +156,8 @@ def main():
             if f in test[tm] and test[tm][f][1] == 2:
                 cov += 1; hit += iou(test[tm][f][0], b) >= 0.3
     print(f"held out: covered {cov}/{tot}, on the robot (IoU>=0.3) {hit}/{cov} = {hit / max(cov, 1):.1%}", flush=True)
-    full = dedupe(fill(named, frames, max_gap, min_score))
+    D = np.load(cfg["dets"]); D = D[(D[:, 6] > 0) & ((D[:, 2] + D[:, 4]) / 2 < TOP)]
+    full = dedupe(confirm(fill(named, frames, max_gap, min_score), D))
     rows = [(f, tm, *b, src, sc) for tm, d in full.items() for f, (b, src, sc) in d.items()]
     np.save(out, np.array(rows, np.float32))
     n = len(frames)

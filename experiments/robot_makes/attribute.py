@@ -141,6 +141,8 @@ def run(cfg, out=None, window=(0.2, 2.0), rename=False):
     rob_trk = BallTracker(start_conf=0.3, max_missing=int(0.5 * fps), gate_sizes=0.8)
     ball_trk = BallTracker(start_conf=0.25, max_missing=15, new_gate_sizes=4.0)
     ident = appearance_names(cfg, roster, reads, cfg.get("gap_s", 3.0), fps) if cfg.get("emb") else None
+    if cfg.get("tracks", False) and cfg.get("emb"):
+        ident = track_names(cfg, roster, reads, by, fps)
     if cfg.get("fill"):
         # robots followed through detector gaps by robot_fill.py (template
         # tracking between namings): 66-80% of frames per robot on E8 vs 24-52%
@@ -351,6 +353,70 @@ def trace_back(pts, alliance, roster, last, back_s=1.0, keep_s=1.5):
     if best and best[0] <= (best[2][2] - best[2][0]):
         return best[1], "near_path", _c(best[2])
     return None
+
+
+def track_names(cfg, roster, reads, by, fps, min_crops=3):
+    """frame -> {team: box}, naming whole robot TRACKS instead of frames.
+
+    Per-frame naming flickered between teammates on one robot (E1 40.3 s
+    vs 40.4 s: the robot shooting beside the blue hub was 2910, then 2046),
+    which split its shots between them. Robots are tracked by position over
+    every frame; each track's name is the sum over its crops of the
+    classifier's log-probability within its alliance (bumper colour, by
+    majority over its detections). Tracks are named most-evidence first, and
+    a team already held by a track overlapping in time goes to the next best."""
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.preprocessing import normalize
+    X = normalize(np.load(cfg["emb"]))
+    M = np.load(cfg["emb"].replace(".npy", "_meta.npy"))
+    key = {(int(r[0]), round(float(r[1]))): i for i, r in enumerate(M)}
+    lab = {}
+    for f, items in reads.items():
+        for box, team, sc in items:
+            i = key.get((f, round(box[0])))
+            if i is not None:
+                lab.setdefault(i, Counter())[team] += sc
+    idx = np.array(sorted(lab))
+    y = np.array([lab[i].most_common(1)[0][0] for i in idx])
+    clf = LogisticRegression(max_iter=2000, C=2.0).fit(X[idx], y)
+    P = clf.predict_proba(X)
+    teams = [int(t) for t in clf.classes_]
+    trk = BallTracker(start_conf=0.3, max_missing=int(0.5 * fps), gate_sizes=0.8)
+    boxes = defaultdict(dict)                 # tid -> {f: box}
+    col = defaultdict(Counter)
+    ev = defaultdict(lambda: np.zeros(len(teams)))
+    ncrop = Counter()
+    for f in range(len(by)):
+        rd = [(b, c) for b, c, k in by[f] if k > 0]
+        cls = {tuple(b): k for b, c, k in by[f] if k > 0}
+        for tid, b in trk.update(rd).items():
+            boxes[tid][f] = tuple(b)
+            k = cls.get(tuple(b))
+            if k:
+                col[tid]["blue" if k == 1 else "red"] += 1
+            i = key.get((f, round(b[0])))
+            if i is not None:
+                ev[tid] += np.log(P[i] + 1e-6); ncrop[tid] += 1
+    order = []
+    for tid in boxes:
+        if ncrop[tid] < min_crops or not col[tid]:
+            continue
+        al = col[tid].most_common(1)[0][0]
+        ok = [j for j, t in enumerate(teams) if roster[t] == al]
+        sc = sorted(((ev[tid][j], teams[j]) for j in ok), reverse=True)
+        margin = sc[0][0] - sc[1][0] if len(sc) > 1 else 99
+        order.append((margin, tid, [t for _, t in sc]))
+    held = defaultdict(set)                   # team -> frames taken
+    out = defaultdict(dict)
+    for margin, tid, prefs in sorted(order, reverse=True):
+        fs = set(boxes[tid])
+        for team in prefs:
+            if len(fs & held[team]) <= 0.1 * len(fs):
+                held[team] |= fs
+                for f in fs:
+                    out[f][team] = boxes[tid][f]
+                break
+    return dict(out)
 
 
 def roster_of(roster, al):
