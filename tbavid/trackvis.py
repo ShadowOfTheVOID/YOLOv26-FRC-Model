@@ -51,8 +51,8 @@ class BallTracker:
     ball moves further than that: in experiments/sim_per_robot.py (15 px
     balls, ~1300 px/s off the shooter) it moves ~45 px a frame at 30 fps, so
     every flight broke into one-frame pieces and 22% of makes were credited
-    to a robot, against 84% at 60 fps. `run.py shots` passes
-    shooting.new_gate_sizes(fps): 6 at 30 fps, 4 at 60.
+    to a robot, against 84% at 60 fps. `run.py shots --tracker distance`
+    passes shooting.new_gate_sizes(fps): 6 at 30 fps, 4 at 60.
     """
 
     def __init__(self, start_conf: float = 0.25, max_missing: int = 30,

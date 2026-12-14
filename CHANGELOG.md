@@ -9,14 +9,12 @@ the build rather than publishing an empty release.
 
 ## Unreleased
 
-- **`run.py shots` tracks balls by distance (BallTracker) by default.** ByteTrack links a
-  ball by box overlap and loses a 15 px ball at its apex; the broken pieces each read as a
-  miss. `--tracker bytetrack.yaml` is the old behaviour. Robots use the same tracker, one
-  for both alliances, so a robot whose bumper class flickers keeps its number.
-- **A launched ball's first link reaches further** (`BallTracker(new_gate_sizes=...)`,
-  `shooting.new_gate_sizes`: 6 ball sizes at 30 fps, 4 at 60). A new track has no speed to
-  predict with, and a ball leaving a shooter moves ~3 of its widths a frame at 30 fps.
-  Only `shots` uses it; the hub counter keeps the gate it was validated with.
+- **`run.py shots --tracker distance`**: BallTracker for balls, and one for robots of both
+  alliances (a robot whose bumper class flickers keeps its number), with a wider first link
+  for a launched ball (`BallTracker(new_gate_sizes=...)`, `shooting.new_gate_sizes`: 6 ball
+  sizes at 30 fps, 4 at 60 -- a new track has no speed to predict with, and a ball leaving
+  a shooter moves ~3 of its widths a frame at 30 fps). The hub counter keeps the gate it
+  was validated with. **ByteTrack stays the default**: see the Einstein 8 run below.
 - **`experiments/sim_per_robot.py`**: per-robot makes in simulation, where every ball's
   shooter is known (the scoreboard never says). Six robots, 60 s, 8 seeds, detections
   dropped at random. Per-robot makes error / share of makes credited to the right robot:
@@ -24,9 +22,17 @@ the build rather than publishing an empty release.
   the ByteTrack-like stand-in 24% / 78% with misses 2-3x too high. Detection recall moves
   it most: 25% at 0.75, 39% at 0.62. At 30 fps the default gate credited 22% of makes; the
   wider first link brings it to 69% (31% error) -- use 60 fps sources. Synthetic: it does not model the detector missing
-  balls against the crowd, robots hidden and renumbered, or flights blocked -- on qm7 the
-  scoreboard had 74 balls in 30 s and the old `shots` saw 19, far worse than any simulated
-  case, so the real gap is mostly detection. Not yet run on real video.
+  balls against the crowd, robots hidden and renumbered, or flights blocked.
+- **Per-robot makes on real video, Einstein 8** (1080p60, `scout_relabel.pt`, every frame,
+  hubs from Einstein 4's outlines +1 px; held out from all counter tuning). Scoreboard at
+  the buzzer 653 blue / 581 red. `--tracker distance` counted 179 / 143 into the hubs and
+  credited 36 makes to a robot; ByteTrack 164 / 142 and 61. Both miss about three balls in
+  four and name a shooter for about one counted make in ten. The model found 2.7 of the 6
+  robots per frame in the overhead view, among ~400 fuel detections (mostly piles), so the
+  shooter is usually not seen at launch. **Per-robot makes from a broadcast are not usable
+  with the current models**; the sim's tracking gain does not show, because tracking is not
+  what limits it. What would: more robots detected (retrain robots on these broadcasts),
+  balls in flight labelled, or a fixed camera at our own events.
 
 ## v0.6.0 — 2026-11-18
 

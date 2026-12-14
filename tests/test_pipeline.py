@@ -1543,11 +1543,11 @@ def test_models_that_can_count_and_shoot():
     # over the source rate, and a shot ~20 frames in is ~0.7 s into the match.
     check("with fps given, shot times are match time, not processing time",
           len(events) == 2 and min(e["t"] for e in events) > 0.5)
-    # The old tracker is still there by name.
+    # The distance tracker, from plain detections (predict, not track).
     model = _FakeModel(five, _frames_of(five, bot, balls, 80))
-    out = run_shots(model, None, hubs=HUB, fps=30.0, tracker="bytetrack.yaml")
+    out = run_shots(model, None, hubs=HUB, fps=30.0, tracker="distance")
     s = out["counter"].per_robot.get(1, {}) if "error" not in out else {}
-    check("run_shots still runs on an Ultralytics tracker when asked",
+    check("run_shots attributes the same shots with --tracker distance",
           (s.get("shots"), s.get("made"), s.get("missed")) == (2, 1, 1))
 
     # The tracker's ids count fuel too: the first real run labelled robot 1307
@@ -4019,7 +4019,7 @@ def test_hub_exit_line_counter():
 
 
 def test_shots_follow_a_fast_launch():
-    """`run.py shots` tracks balls by distance, with a wider first link.
+    """`run.py shots --tracker distance` widens a ball's first link.
 
     BallTracker's gate is 2 ball sizes plus the track's speed -- and a new
     track has no speed. A ball leaving a shooter moves ~3 of its widths a

@@ -798,13 +798,18 @@ def model_can_shoot(names: Dict[int, str],
     return None
 
 
-# The tracker `run_shots` uses unless told otherwise. ByteTrack links by box
-# overlap, which a 15 px ball loses at its apex; in experiments/sim_per_robot.py
-# (6 robots, recall 0.9, 60 fps, 8 seeds) it broke flights into pieces that
-# each read as a miss -- misses 2-3x too high, per-robot makes 24% off --
-# where the distance tracker gave 13% with 87% of makes credited to the right
-# robot.
-DEFAULT_TRACKER = "distance"
+# The tracker `run_shots` uses unless told otherwise. In
+# experiments/sim_per_robot.py (6 robots, recall 0.9, 60 fps, 8 seeds) the
+# distance tracker beat a ByteTrack stand-in clearly: per-robot makes 13% off
+# with 87% credited, against 24% / 78% and misses 2-3x too high. On real
+# video it did not: Einstein 8 (1080p60, scout_relabel.pt, every frame), the
+# scoreboard had 653 blue / 581 red; distance counted 179 / 143 into the hubs
+# and credited 36 makes to a robot, ByteTrack 164 / 142 and 61. Both miss
+# three balls in four, and the shooter is rarely seen: the model found 2.7 of
+# the 6 robots per frame in the overhead view, among ~400 fuel detections.
+# The sim's gain is real for the tracking it models, but tracking is not
+# what limits real broadcasts, so the default stays where it was.
+DEFAULT_TRACKER = "bytetrack.yaml"
 
 # Detections below this may continue a track but never start one (the same
 # split as BallTracker.start_conf and ByteTrack's second association).
@@ -882,9 +887,9 @@ def run_shots(model, source, hubs: Optional[Dict[str, Box]] = None,
     `on_frame(frame, t, result, robots, balls, counter)` sees every frame,
     which is what an annotated video is drawn from.
 
-    `tracker`: "distance" (BallTracker for balls and for robots; see
-    DEFAULT_TRACKER) or an Ultralytics tracker yaml such as bytetrack.yaml,
-    the old behaviour.
+    `tracker`: an Ultralytics tracker yaml (bytetrack.yaml, the default), or
+    "distance": BallTracker for balls and for robots. See DEFAULT_TRACKER for
+    what each measured.
     """
     import time as _time
 
