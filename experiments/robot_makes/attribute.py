@@ -1,33 +1,40 @@
 """Who made each counted ball: per-robot makes for scouting (offline).
 
-EXPERIMENTAL. Not wired into run.py. Measured on Einstein 8 only (2026-12-14),
-by eye on 12 random shots: about half credited to the right robot.
+EXPERIMENTAL. Not wired into run.py. Measured on Einstein 8 only (2026-12-14).
 
-Pipeline (each step cached, so it can be re-run): detections every frame
-(cache_dets.py, scout_relabel.pt) -> bumper reads every 15th frame
-(ocr_pass.py, RapidOCR) -> makes from the colour counter (count_recording,
-timestamped) -> this.
+Pipeline, each step cached:
+  cache_dets.py  model detections, every frame (scout_relabel.pt)
+  ocr_pass.py    bumper numbers on robot boxes, every 15th frame (RapidOCR)
+  embed.py       ResNet-18 embedding of every robot box, every 3rd frame
+  colour_e8.py   makes from the colour counter, timestamped (count_recording)
+  attribute.py   this: name robots, find shots, credit makes
+  idcheck.py     measures the robot naming on held-out bumper reads
 
-What was tried on E8 and how it went, in order:
-  * ShotCounter on model tracks: 179/143 of 653/581 balls reached a hub, 36
-    credited to a robot. The model finds ~2.7 of 6 robots per frame among
-    ~400 fuel detections, so the shooter is rarely seen at launch.
-  * Makes from the colour counter (591/553) credited to launches before
-    them, robots as three fixed slots per alliance: slots swapped robots
-    within 2 s when partners worked side by side.
-  * "A ball that leaves a robot" as the launch: mostly hopper balls riding a
-    robot that drives away from the camera, and balls pushed while intaking.
-  * Identity from bumper numbers (RapidOCR on robot crops, matched to the
-    six-team roster, upside-down reads turned): ~1,200 reads a match, names
-    right in most frames checked; elimination (teams claimed elsewhere are
-    out, bumper colour must match) names unread tracks.
-  * Shots as flights that REACH a hub, walked back to the first robot of
-    that alliance on their path (this version): 405 flights, 89% of makes
-    credited (blue 85, red 41 unattributed). By eye, the shot is usually
-    found; the name is wrong when same-alliance robots crowd their hub
-    (8613 / 6800 / 254 on E8).
-  * Renaming each shot from reads on that spot (rename=True): fixed none of
-    the wrong ones, broke one right one -- off by default.
+Robot names: a classifier on the embeddings, trained on THIS match's bumper
+reads (no hand labels). Held out in 10 s blocks it names the robot 97.3%
+of the time within its alliance (per team 94-99%; 1,155 read crops) -- but
+those are crops whose bumper was readable, the easy ones. One box per team
+per frame (Hungarian on log-probability). By eye on 8 frames: ~1 wrong box
+in 25.
+
+Shots: a ball that REACHES a hub's zone, walked back from where it was
+first seen to the first robot of that hub's alliance on its path (seen, or
+last seen within 1.5 s); not one that starts inside an opposing robot (a
+hopper parked by the other hub). A make from the colour counter is shared
+among the shots at that hub 0.2-2 s before it.
+
+E8 result: 591 / 553 makes, 87 / 51 with no shooter (85% credited).
+By eye on 8 random shots: 6 right, 2 wrong (one is now filtered).
+
+What was tried first and failed, on E8:
+  * ShotCounter on model tracks: 36 of 1,234 makes credited (the model
+    finds ~2.7 of 6 robots a frame).
+  * Robots as fixed slots by position: swapped within 2 s side by side.
+  * "A ball that leaves a robot": hopper balls on a robot driving away from
+    the camera, balls pushed while intaking.
+  * Names from bumper reads + elimination alone: half the shots checked
+    went to the wrong red robot (8613 / 6800 / 254 crowd their hub).
+  * Renaming each shot from reads on that spot: fixed none, broke one.
 
 Needed before trusting it: per-robot truth for one match (a hand count, or
 the team's own scouting entries), then measure, not eyeball.
@@ -133,56 +140,27 @@ def run(cfg, out=None, window=(0.2, 2.0), rename=False):
 
     rob_trk = BallTracker(start_conf=0.3, max_missing=int(0.5 * fps), gate_sizes=0.8)
     ball_trk = BallTracker(start_conf=0.25, max_missing=15, new_gate_sizes=4.0)
-    votes = defaultdict(Counter)              # robot track -> team -> score
-    colour = defaultdict(Counter)             # robot track -> alliance (bumper class) votes
+    ident = appearance_names(cfg, roster, reads) if cfg.get("emb") else None
+    votes = defaultdict(Counter)
+    colour = defaultdict(Counter)
     last = {}                                 # team -> (box, t)
     hist = []
     balls = {}
     launches = []
     hubs = {a: tuple(v) for a, v in cfg["hubs"].items()}
-    hub_c = {a: (x + w / 2, y + h / 2) for a, (x, y, w, h) in hubs.items()}
-    # where a shot arrives: the hub box, half a hub wider each side and above
     zones = {a: (x - w / 2, y - h, x + w * 1.5, y + h) for a, (x, y, w, h) in hubs.items()}
     named_by = Counter()
 
     for f in range(n):
         t = f / fps
-        rdets = [(b, c) for b, c, k in by[f] if k > 0]
-        got = rob_trk.update(rdets)            # tid -> box
-        cls_of = {tuple(b): k for b, c, k in by[f] if k > 0}
-        for tid, b in got.items():
-            k = cls_of.get(tuple(b))
-            if k:
-                colour[tid]["blue" if k == 1 else "red"] += 1
-        for box, team, sc in reads.get(f, []):
-            for tid, b in got.items():
-                if max(abs(b[i] - box[i]) for i in range(4)) < 2:
-                    votes[tid][team] += sc
-        # name every visible track: votes first, strongest claim wins a team
-        claims = sorted(((v.most_common(1)[0][1], tid, v.most_common(1)[0][0])
-                         for tid, v in votes.items() if tid in got and v), reverse=True)
-        names, taken = {}, set()
-        for _, tid, team in claims:
-            if team not in taken:
-                names[tid] = (team, "read")
-                taken.add(team)
-        # unread tracks: elimination, then nearest last-seen
-        for tid, b in got.items():
-            if tid in names:
-                continue
-            al = colour[tid].most_common(1)[0][0] if colour[tid] else None
-            free = [tm for tm in roster if tm not in taken and tm in last
-                    and (al is None or roster[tm] == al)]
-            if not free:
-                continue
-            dist, tm = min((math.dist(_c(last[tm][0]), _c(b)), tm) for tm in free)
-            if dist < 1.5 * (b[2] - b[0]) + 200 * (t - last[tm][1]):
-                names[tid] = (tm, "eliminated")
-                taken.add(tm)
-        for tid, (tm, how) in names.items():
-            last[tm] = (got[tid], t)
-            named_by[how] += 1
-        visible = {tm: got[tid] for tid, (tm, _) in names.items()}
+        visible = {}
+        if ident is not None:
+            for tm, b in ident.get(f, {}).items():
+                last[tm] = (b, t)
+                visible[tm] = b
+                named_by["appearance"] += 1
+        else:
+            visible = name_by_tracks(f, t, by, rob_trk, reads, votes, colour, roster, last, named_by)
         for tm, (b, ts) in last.items():
             hist.append((f, tm, *b, tm in visible))
 
@@ -199,7 +177,14 @@ def run(cfg, out=None, window=(0.2, 2.0), rename=False):
             for a, z in zones.items():
                 if inside(z, p):
                     tr["done"] = True
-                    if len(tr["pts"]) >= 6:
+                    p0 = tr["pts"][0][1]
+                    # a ball that starts in an OPPOSING robot (a hopper parked
+                    # beside the other hub: E8 88 s, 4065 at the red hub) is
+                    # not a shot at this hub
+                    other = any(roster[tm] != a and t - ts <= 0.1
+                                and inside(grow(b0, 0.1), p0)
+                                for tm, (b0, ts) in last.items())
+                    if len(tr["pts"]) >= 6 and not other:
                         who = trace_back(tr["pts"], a, roster, last)
                         if who is not None:
                             launches.append([tr["t0"], who[0], who[1], who[2], a])
@@ -283,6 +268,85 @@ def trace_back(pts, alliance, roster, last, back_s=1.0, keep_s=1.5):
     if best and best[0] <= (best[2][2] - best[2][0]):
         return best[1], "near_path", _c(best[2])
     return None
+
+
+def appearance_names(cfg, roster, reads):
+    """frame -> {team: box}: every robot detection named by a classifier on
+    ResNet-18 embeddings, trained on this match's own bumper reads (97.3%
+    within-alliance on 10 s blocks held out, E8). One box per team a frame:
+    the most confident assignment wins (Hungarian on log-probability)."""
+    from scipy.optimize import linear_sum_assignment
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.preprocessing import normalize
+    X = normalize(np.load(cfg["emb"]))
+    M = np.load(cfg["emb"].replace(".npy", "_meta.npy"))
+    key = {(int(r[0]), round(float(r[1]))): i for i, r in enumerate(M)}
+    lab = {}
+    for f, items in reads.items():
+        for box, team, sc in items:
+            i = key.get((f, round(box[0])))
+            if i is not None:
+                lab.setdefault(i, Counter())[team] += sc
+    idx = np.array(sorted(lab))
+    y = np.array([lab[i].most_common(1)[0][0] for i in idx])
+    clf = LogisticRegression(max_iter=2000, C=2.0).fit(X[idx], y)
+    P = clf.predict_proba(X)
+    teams = list(clf.classes_)
+    out = defaultdict(dict)
+    frames = defaultdict(list)
+    for i, r in enumerate(M):
+        frames[int(r[0])].append(i)
+    for f, ii in frames.items():
+        cost = -np.log(P[ii] + 1e-6)
+        r, c = linear_sum_assignment(cost)
+        for a, b in zip(r, c):
+            if P[ii[a], b] >= 0.5:
+                m = M[ii[a]]
+                out[f][int(teams[b])] = (float(m[1]), float(m[2]), float(m[3]), float(m[4]))
+    # hold each name for the two frames until the next embedded frame
+    full = {}
+    for f, d in out.items():
+        for k in range(3):
+            full[f + k] = d
+    return full
+
+
+def name_by_tracks(f, t, by, rob_trk, reads, votes, colour, roster, last, named_by):
+    """The earlier naming: tracks, OCR votes, elimination."""
+    rdets = [(b, c) for b, c, k in by[f] if k > 0]
+    got = rob_trk.update(rdets)
+    cls_of = {tuple(b): k for b, c, k in by[f] if k > 0}
+    for tid, b in got.items():
+        k = cls_of.get(tuple(b))
+        if k:
+            colour[tid]["blue" if k == 1 else "red"] += 1
+    for box, team, sc in reads.get(f, []):
+        for tid, b in got.items():
+            if max(abs(b[i] - box[i]) for i in range(4)) < 2:
+                votes[tid][team] += sc
+    claims = sorted(((v.most_common(1)[0][1], tid, v.most_common(1)[0][0])
+                     for tid, v in votes.items() if tid in got and v), reverse=True)
+    names, taken = {}, set()
+    for _, tid, team in claims:
+        if team not in taken:
+            names[tid] = (team, "read")
+            taken.add(team)
+    for tid, b in got.items():
+        if tid in names:
+            continue
+        al = colour[tid].most_common(1)[0][0] if colour[tid] else None
+        free = [tm for tm in roster if tm not in taken and tm in last
+                and (al is None or roster[tm] == al)]
+        if not free:
+            continue
+        dist, tm = min((math.dist(_c(last[tm][0]), _c(b)), tm) for tm in free)
+        if dist < 1.5 * (b[2] - b[0]) + 200 * (t - last[tm][1]):
+            names[tid] = (tm, "eliminated")
+            taken.add(tm)
+    for tid, (tm, how) in names.items():
+        last[tm] = (got[tid], t)
+        named_by[how] += 1
+    return {tm: got[tid] for tid, (tm, _) in names.items()}
 
 
 def robot_at(p, t, last):

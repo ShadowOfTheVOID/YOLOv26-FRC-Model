@@ -34,12 +34,12 @@ the build rather than publishing an empty release.
   what limits it. What would: more robots detected (retrain robots on these broadcasts),
   balls in flight labelled, or a fixed camera at our own events.
 - **`experiments/robot_makes/`: per-robot makes for scouting, offline (experimental).** Makes
-  come from the colour counter (591 / 553 of 653 / 581 on Einstein 8); robots are named by
-  reading bumper numbers (RapidOCR, matched to the roster, upside-down reads turned) with
-  elimination for unread robots; a shot is a ball that reaches a hub, walked back to the first
-  robot of that alliance on its path. On Einstein 8 it credits 89% of makes to a robot, and by
-  eye on 12 random shots about half are credited to the right one -- the misses are mostly
-  same-alliance robots crowded at their hub. No per-robot truth yet; not in run.py.
+  come from the colour counter (591 / 553 of 653 / 581 on Einstein 8). Robots are named by
+  appearance: a classifier on ResNet-18 embeddings, trained on the match's own bumper reads
+  (RapidOCR, matched to the roster) -- 97.3% right within the alliance on 10 s blocks held
+  out, on crops whose bumper was readable. A shot is a ball that reaches a hub, walked back
+  to the first robot of that alliance on its path. On Einstein 8 it credits 85% of makes;
+  by eye, 6 of 8 random shots went to the right robot. No per-robot truth yet; not in run.py.
 
 ## v0.6.0 — 2026-11-18
 
