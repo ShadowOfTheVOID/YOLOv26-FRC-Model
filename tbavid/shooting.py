@@ -798,8 +798,73 @@ def model_can_shoot(names: Dict[int, str],
     return None
 
 
+# The tracker `run_shots` uses unless told otherwise. ByteTrack links by box
+# overlap, which a 15 px ball loses at its apex; in experiments/sim_per_robot.py
+# (6 robots, recall 0.9, 60 fps, 8 seeds) it broke flights into pieces that
+# each read as a miss -- misses 2-3x too high, per-robot makes 24% off --
+# where the distance tracker gave 13% with 87% of makes credited to the right
+# robot.
+DEFAULT_TRACKER = "distance"
+
+# Detections below this may continue a track but never start one (the same
+# split as BallTracker.start_conf and ByteTrack's second association).
+CONTINUE_CONF = 0.1
+
+
+def new_gate_sizes(fps: float) -> float:
+    """BallTracker's gate for a track's second detection, in ball sizes.
+
+    A ball leaving a shooter moves ~3 of its own widths a frame at 30 fps and
+    ~1.5 at 60, before the track has a speed to predict with. In the sim
+    (4 seeds x 30 s), 4 sizes took 60 fps from 81% to 85% of makes credited
+    (3 and 6 the same); 30 fps needed 6 (19% -> 72%; 4 gave 57%). Hence
+    180 / fps, floor 4.
+    """
+    return max(4.0, 180.0 / (fps or 30.0))
+
+
+def make_trackers(fps: float, conf: float = 0.25):
+    """(ball tracker, robot tracker) as `run_shots` uses them. A ball may be
+    unseen for 0.25 s before its track ends (ShotCounter's own stitching takes
+    over after that); a robot, hidden behind another, for 0.5 s."""
+    from .trackvis import BallTracker
+    rate = fps or 30.0
+    return (BallTracker(start_conf=conf, max_missing=max(2, round(0.25 * rate)),
+                        new_gate_sizes=new_gate_sizes(rate)),
+            BallTracker(start_conf=conf, max_missing=max(2, round(0.5 * rate))))
+
+
+def track_frame(dets: List[Tuple[str, Box, float]], ball_tracker, robot_tracker,
+                conf: float = 0.25
+                ) -> Tuple[Dict[int, Tuple[str, Box, float]], Dict[int, Box],
+                           Dict[str, Box]]:
+    """One frame of detections through the distance trackers.
+
+    `dets`: (class name, (x1, y1, x2, y2), confidence). Returns robots
+    {id: (alliance, xywh, conf)}, balls {id: xywh} and hubs {alliance: xywh},
+    the shapes `run_shots` feeds ShotCounter. Robots share one tracker
+    whatever their class, so a robot whose bumper colour flickers between
+    frames keeps its id; its alliance is this frame's class.
+    """
+    from .count import CLS_FUEL
+
+    def xywh(b):
+        return (min(b[0], b[2]), min(b[1], b[3]), abs(b[2] - b[0]), abs(b[3] - b[1]))
+
+    fuel = [(tuple(b), cf) for name, b, cf in dets if name == CLS_FUEL]
+    bots = [(name, tuple(b), cf) for name, b, cf in dets if name in ROBOT_CLASSES]
+    balls = {tid: xywh(b) for tid, b in ball_tracker.update(fuel).items()}
+    got = robot_tracker.update([(b, cf) for _, b, cf in bots])
+    by_box = {b: (name, cf) for name, b, cf in bots}
+    robots = {tid: (ROBOT_CLASSES[by_box[tuple(b)][0]], xywh(b), by_box[tuple(b)][1])
+              for tid, b in got.items()}
+    hubs = {name.split("_", 1)[1]: xywh(b) for name, b, cf in dets
+            if name.startswith("hub_") and cf >= conf}
+    return robots, balls, hubs
+
+
 def run_shots(model, source, hubs: Optional[Dict[str, Box]] = None,
-              conf: float = 0.25, tracker: str = "bytetrack.yaml",
+              conf: float = 0.25, tracker: str = DEFAULT_TRACKER,
               learn_frames: int = 90, fps: float = 0.0, max_frames: int = 0,
               on_event=None, on_frame=None, counter_factory=None,
               device: str = "") -> Dict:
@@ -816,6 +881,10 @@ def run_shots(model, source, hubs: Optional[Dict[str, Box]] = None,
 
     `on_frame(frame, t, result, robots, balls, counter)` sees every frame,
     which is what an annotated video is drawn from.
+
+    `tracker`: "distance" (BallTracker for balls and for robots; see
+    DEFAULT_TRACKER) or an Ultralytics tracker yaml such as bytetrack.yaml,
+    the old behaviour.
     """
     import time as _time
 
@@ -842,14 +911,28 @@ def run_shots(model, source, hubs: Optional[Dict[str, Box]] = None,
     t = 0.0
     numbering = RobotNumbers()
 
-    for result in model.track(source=source, stream=True, persist=True,
+    distance = tracker == "distance"
+    if distance:
+        ball_tracker, robot_tracker = make_trackers(fps, conf)
+        results = model.predict(source=source, stream=True,
+                                conf=min(conf, CONTINUE_CONF), max_det=1000,
+                                device=device, verbose=False)
+    else:
+        results = model.track(source=source, stream=True, persist=True,
                               tracker=tracker, conf=conf, device=device,
-                              verbose=False):
+                              verbose=False)
+    for result in results:
         t = frame / fps if fps else _time.monotonic() - started
         found: Dict[int, Tuple[str, Box, float]] = {}
         balls: Dict[int, Box] = {}
         seen_hubs: Dict[str, Box] = {}
-        for x1, y1, x2, y2, cf, cls_index, tid in _boxes_of(result):
+        if distance:
+            dets = [(names.get(int(cls_index)), (x1, y1, x2, y2), float(cf))
+                    for x1, y1, x2, y2, cf, cls_index, _ in _boxes_of(result)]
+            found, balls, seen_hubs = track_frame(
+                [d for d in dets if d[0] is not None], ball_tracker,
+                robot_tracker, conf)
+        for x1, y1, x2, y2, cf, cls_index, tid in ([] if distance else _boxes_of(result)):
             name = names.get(int(cls_index))
             if name is None:
                 continue

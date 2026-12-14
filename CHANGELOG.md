@@ -9,6 +9,25 @@ the build rather than publishing an empty release.
 
 ## Unreleased
 
+- **`run.py shots` tracks balls by distance (BallTracker) by default.** ByteTrack links a
+  ball by box overlap and loses a 15 px ball at its apex; the broken pieces each read as a
+  miss. `--tracker bytetrack.yaml` is the old behaviour. Robots use the same tracker, one
+  for both alliances, so a robot whose bumper class flickers keeps its number.
+- **A launched ball's first link reaches further** (`BallTracker(new_gate_sizes=...)`,
+  `shooting.new_gate_sizes`: 6 ball sizes at 30 fps, 4 at 60). A new track has no speed to
+  predict with, and a ball leaving a shooter moves ~3 of its widths a frame at 30 fps.
+  Only `shots` uses it; the hub counter keeps the gate it was validated with.
+- **`experiments/sim_per_robot.py`**: per-robot makes in simulation, where every ball's
+  shooter is known (the scoreboard never says). Six robots, 60 s, 8 seeds, detections
+  dropped at random. Per-robot makes error / share of makes credited to the right robot:
+  perfect tracking 8% / 93% (the rules' own ceiling at recall 0.9); BallTracker 13% / 87%;
+  the ByteTrack-like stand-in 24% / 78% with misses 2-3x too high. Detection recall moves
+  it most: 25% at 0.75, 39% at 0.62. At 30 fps the default gate credited 22% of makes; the
+  wider first link brings it to 69% (31% error) -- use 60 fps sources. Synthetic: it does not model the detector missing
+  balls against the crowd, robots hidden and renumbered, or flights blocked -- on qm7 the
+  scoreboard had 74 balls in 30 s and the old `shots` saw 19, far worse than any simulated
+  case, so the real gap is mostly detection. Not yet run on real video.
+
 ## v0.6.0 — 2026-11-18
 
 **Highlights.** Watchtower app rebuilt on Watchtower v2 (one window on Control, its own hub cameras,

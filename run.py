@@ -1302,7 +1302,11 @@ def main(argv=None):
                    help="with no boxes given, frames to learn the hubs over "
                         "(needs a model with hub classes)")
     p.add_argument("--conf", type=float, default=0.25, help="confidence floor")
-    p.add_argument("--tracker", default="bytetrack.yaml")
+    p.add_argument("--tracker", default="distance",
+                   help="distance (default: BallTracker, follows a ball "
+                        "through its apex) or an Ultralytics yaml such as "
+                        "bytetrack.yaml (the old default; breaks flights into "
+                        "pieces that read as misses)")
     p.add_argument("--fps", type=float, default=0.0,
                    help="the source's frame rate, when the file does not say")
     p.add_argument("--frames", type=int, default=0,

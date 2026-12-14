@@ -1341,6 +1341,11 @@ class _FakeModel:
         for rows in self.frames:
             yield _FakeResult(rows)
 
+    def predict(self, **kw):
+        """Plain detections: the same rows, ids dropped, as predict() gives."""
+        for rows in self.frames:
+            yield _FakeResult([r[:6] + (None,) for r in rows])
+
 
 def _frames_of(names, robots, balls, n):
     """Robot and ball paths as per-frame detection rows for a _FakeModel."""
@@ -1538,6 +1543,12 @@ def test_models_that_can_count_and_shoot():
     # over the source rate, and a shot ~20 frames in is ~0.7 s into the match.
     check("with fps given, shot times are match time, not processing time",
           len(events) == 2 and min(e["t"] for e in events) > 0.5)
+    # The old tracker is still there by name.
+    model = _FakeModel(five, _frames_of(five, bot, balls, 80))
+    out = run_shots(model, None, hubs=HUB, fps=30.0, tracker="bytetrack.yaml")
+    s = out["counter"].per_robot.get(1, {}) if "error" not in out else {}
+    check("run_shots still runs on an Ultralytics tracker when asked",
+          (s.get("shots"), s.get("made"), s.get("missed")) == (2, 1, 1))
 
     # The tracker's ids count fuel too: the first real run labelled robot 1307
     # "R1283", and it was read as a misread team number. Robots are numbered
@@ -4007,6 +4018,58 @@ def test_hub_exit_line_counter():
           HC.setup_from_dict(ctl.cfg).cameras[0].zones[0].kind == "exit")
 
 
+def test_shots_follow_a_fast_launch():
+    """`run.py shots` tracks balls by distance, with a wider first link.
+
+    BallTracker's gate is 2 ball sizes plus the track's speed -- and a new
+    track has no speed. A ball leaving a shooter moves ~3 of its widths a
+    frame at 30 fps, so in experiments/sim_per_robot.py every flight broke
+    into one-frame pieces and 22% of makes were credited to a robot (84% at
+    60 fps). new_gate_sizes widens only that first link.
+    """
+    from tbavid.shooting import make_trackers, new_gate_sizes, track_frame
+    from tbavid.trackvis import BallTracker
+
+    def box(x, y, w=15):
+        return (x - w / 2, y - w / 2, x + w / 2, y + w / 2)
+
+    # 45 px a frame up and sideways, then turning over: a 30 fps launch.
+    path = [(200 + 20 * i, 800 - (40 * i - 1.2 * i * i)) for i in range(25)]
+
+    def ids(tracker):
+        got = set()
+        for x, y in path:
+            got |= set(tracker.update([(box(x, y), 0.6)]))
+        return got
+
+    check("the default gate breaks a fast launch at its first link",
+          len(ids(BallTracker())) > 1)
+    check("the shots gate at 30 fps follows it as one ball",
+          len(ids(make_trackers(30.0)[0])) == 1)
+    check("the first-link gate is 6 sizes at 30 fps and 4 at 60",
+          new_gate_sizes(30.0) == 6.0 and new_gate_sizes(60.0) == 4.0)
+    check("BallTracker's own default is unchanged for the hub counter",
+          BallTracker().new_gate_sizes == BallTracker().gate_sizes)
+
+    # One frame through track_frame: the shapes ShotCounter wants.
+    balls_t, robots_t = make_trackers(60.0)
+    dets = [("fuel", box(100, 100), 0.6),
+            ("robot_blue", (300.0, 300.0, 410.0, 380.0), 0.9),
+            ("hub_red", (700.0, 100.0, 800.0, 200.0), 0.8),
+            ("hub_blue", (300.0, 100.0, 400.0, 200.0), 0.1)]
+    robots, balls, hubs = track_frame(dets, balls_t, robots_t, conf=0.25)
+    check("track_frame gives balls as x, y, w, h",
+          list(balls.values()) == [(92.5, 92.5, 15.0, 15.0)])
+    check("and robots with their alliance",
+          list(robots.values()) == [("blue", (300.0, 300.0, 110.0, 80.0), 0.9)])
+    check("and only confident hubs", set(hubs) == {"red"})
+    # The bumper colour flickers: the same robot, read red for a frame.
+    dets[1] = ("robot_red", (302.0, 300.0, 412.0, 380.0), 0.9)
+    again, _, _ = track_frame(dets, balls_t, robots_t, conf=0.25)
+    check("a robot whose class flickers keeps its id",
+          set(again) == set(robots) and list(again.values())[0][0] == "red")
+
+
 def test_ball_tracker_follows_through_the_apex():
     """The renderer's tracker links balls by distance, not box overlap.
 
@@ -5558,6 +5621,7 @@ def main() -> int:
                test_hub_calibration_and_gui_helpers, test_hub_ui_controller_and_web,
                test_hub_scoreboard_view, test_relabel_video_helpers, test_frc_fms_sender,
                test_hub_exit_line_counter, test_ball_tracker_follows_through_the_apex,
+               test_shots_follow_a_fast_launch,
                test_hub_model_blend, test_model_worker_and_fms_combo,
                test_hub_counter_app, test_hub_builtin_model, test_hub_setup_streamlined,                test_fanout_watchtower_and_bioarena, test_plugin_combines_like_hubtally, test_find_cameras_says_why, test_cvload_survives_a_refusing_loader, test_app_update,
                test_camera_presets, test_share_hides_the_ip_behind_a_name,

@@ -44,14 +44,25 @@ class BallTracker:
     how long it has been missing. Confident detections (>= `start_conf`)
     may start a track; weaker ones may only continue one, the same rule
     ByteTrack's second association uses. Pure Python: tested without a model.
+
+    `new_gate_sizes` is the gate, in ball sizes, for a track's SECOND
+    detection, when it has no speed yet to predict with. The default (the
+    ordinary 2 sizes) is what the hub counter was validated with. A launched
+    ball moves further than that: in experiments/sim_per_robot.py (15 px
+    balls, ~1300 px/s off the shooter) it moves ~45 px a frame at 30 fps, so
+    every flight broke into one-frame pieces and 22% of makes were credited
+    to a robot, against 84% at 60 fps. `run.py shots` passes
+    shooting.new_gate_sizes(fps): 6 at 30 fps, 4 at 60.
     """
 
     def __init__(self, start_conf: float = 0.25, max_missing: int = 30,
-                 gate_sizes: float = 2.0, gate_speed: float = 1.0):
+                 gate_sizes: float = 2.0, gate_speed: float = 1.0,
+                 new_gate_sizes: Optional[float] = None):
         self.start_conf = start_conf
         self.max_missing = max_missing
         self.gate_sizes = gate_sizes
         self.gate_speed = gate_speed
+        self.new_gate_sizes = gate_sizes if new_gate_sizes is None else new_gate_sizes
         self.tracks: Dict[int, Dict] = {}
         self.next_id = 1
 
@@ -64,7 +75,8 @@ class BallTracker:
             px = t["c"][0] + t["v"][0] * gap
             py = t["c"][1] + t["v"][1] * gap
             speed = math.hypot(*t["v"])
-            gate = (self.gate_sizes * t["size"] + self.gate_speed * speed) * (1 + 0.25 * t["missing"])
+            sizes = self.new_gate_sizes if t["age"] == 1 else self.gate_sizes
+            gate = (sizes * t["size"] + self.gate_speed * speed) * (1 + 0.25 * t["missing"])
             for j, (bx, cf) in enumerate(dets):
                 cx, cy = (bx[0] + bx[2]) / 2, (bx[1] + bx[3]) / 2
                 d = math.hypot(cx - px, cy - py)
