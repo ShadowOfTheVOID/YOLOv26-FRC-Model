@@ -47,6 +47,14 @@ the build rather than publishing an empty release.
   (1323 145 -> 97, 254 206 -> 244), the size of the method's uncertainty without a hand count.
   Look-alikes (`pool.py`: both matches' red robots in one classifier, as if one alliance):
   254 vs 9470 96.9% held out; 254 was called 9470 3 times of 150.
+  Then: robots are looked up where they were at the LAUNCH (it used their positions when the
+  ball reached the hub, up to 2 s later); a robot seen now beats one remembered (2046's old
+  spot took 2910's shots, bumper legible); balls first seen near the apex (~70% of flights)
+  are traced by fitting the arc, gravity scaled from the ball's size, and running it back.
+  The answer is now each robot's share of its alliance's shots times the alliance's makes:
+  against division fuel OPR (`opr_check.py`, a proxy -- Einstein roles differ) the old
+  split-each-make credit scored 10.5% mean share error, no better than an equal split
+  (10.4%); shot share 6.9%. `audit.py` draws sampled flights for labelling by eye.
 
 ## v0.6.0 — 2026-11-18
 

@@ -51,7 +51,7 @@ before it that head toward that hub.
 import json
 import math
 import sys
-from collections import Counter, defaultdict
+from collections import Counter, defaultdict, deque
 
 import numpy as np
 
@@ -144,6 +144,8 @@ def run(cfg, out=None, window=(0.2, 2.0), rename=False):
     votes = defaultdict(Counter)
     colour = defaultdict(Counter)
     last = {}                                 # team -> (box, t)
+    flights = []                              # every shot, for audit.py
+    past = defaultdict(lambda: deque(maxlen=240))  # team -> recent (t, box), 4 s
     hist = []
     balls = {}
     launches = []
@@ -157,6 +159,7 @@ def run(cfg, out=None, window=(0.2, 2.0), rename=False):
         if ident is not None:
             for tm, b in ident.get(f, {}).items():
                 last[tm] = (b, t)
+                past[tm].append((t, b))
                 visible[tm] = b
                 named_by["appearance"] += 1
         else:
@@ -168,10 +171,11 @@ def run(cfg, out=None, window=(0.2, 2.0), rename=False):
             p = _c(b)
             tr = balls.get(tid)
             if tr is None:
-                balls[tid] = {"t0": t, "pts": [(t, p)], "done": False,
+                balls[tid] = {"t0": t, "pts": [(t, p)], "d": [b[2] - b[0]], "done": False,
                               "start_in": any(inside(z, p) for z in zones.values())}
                 continue
             tr["pts"].append((t, p))
+            tr["d"].append(b[2] - b[0])
             if tr["done"] or tr["start_in"]:
                 continue
             for a, z in zones.items():
@@ -185,9 +189,15 @@ def run(cfg, out=None, window=(0.2, 2.0), rename=False):
                                 and inside(grow(b0, 0.1), p0)
                                 for tm, (b0, ts) in last.items())
                     if len(tr["pts"]) >= 6 and not other:
-                        who = trace_back(tr["pts"], a, roster, last)
+                        # robots where they were at the LAUNCH, not now: the
+                        # flight took up to 1-2 s and robots drive on
+                        who = trace_back(tr["pts"], a, roster, as_of(past, tr["pts"][0][0]))
+                        if who is None:
+                            who = trace_arc(tr["pts"], float(np.median(tr["d"])), a, roster, past)
                         if who is not None:
                             launches.append([tr["t0"], who[0], who[1], who[2], a])
+                        flights.append([round(tr["t0"], 3), a, who[0] if who else None,
+                                        [[round(pt[0], 3), round(pt[1][0]), round(pt[1][1])] for pt in tr["pts"][:20]]])
                     break
         if f % 600 == 0:
             for tid in [k for k, v in balls.items() if t - v["pts"][-1][0] > 1.0]:
@@ -225,15 +235,72 @@ def run(cfg, out=None, window=(0.2, 2.0), rename=False):
             continue
         for team in cands:
             credit[team] += 1.0 / len(cands)
-    res = {"makes": {a: sum(1 for _, x in makes if x == a) for a in ("blue", "red")},
+    # The answer: each robot's share of its alliance's shots, times the
+    # alliance's makes. Splitting each make among the shots just before it
+    # (`credit`) was no better than an equal split against division fuel OPR
+    # (10.5% vs 10.4% mean share error over E8 + E1); shot share was 6.9%.
+    nmake = {a: sum(1 for _, x in makes if x == a) for a in ("blue", "red")}
+    shots = Counter(l[1] for l in launches)
+    makes_by = {}
+    for a in ("blue", "red"):
+        tot = sum(v for tm, v in shots.items() if roster[tm] == a)
+        for tm in roster_of(roster, a):
+            makes_by[str(tm)] = round(nmake[a] * shots.get(tm, 0) / tot, 1) if tot else None
+    res = {"makes_by_robot": makes_by, "shots_by_robot": {str(k): v for k, v in shots.items()},
+           "makes": nmake,
            "credit": {str(k): round(v, 1) for k, v in sorted(credit.items(), key=lambda kv: (roster[kv[0]], kv[0]))},
            "unattributed": dict(unattributed), "launches": len(launches),
            "how": dict(Counter(l[2] for l in launches)), "named": dict(named_by), "launch_names": dict(renamed)}
     if out:
         np.save(out.replace(".json", "_slots.npy"), np.array(hist, dtype=np.float32))
         json.dump({"res": res, "launches": [(round(l[0], 3), l[1], l[2], [round(l[3][0]), round(l[3][1])])
-                                            for l in launches]}, open(out, "w"))
+                                            for l in launches], "flights": flights}, open(out, "w"))
     return res
+
+
+def as_of(past, t0, keep_s=1.5):
+    """{team: (box, time)} as last seen at or before t0, within keep_s."""
+    out = {}
+    for tm, q in past.items():
+        for ts, b in reversed(q):
+            if ts <= t0 + 1e-6:
+                if t0 - ts <= keep_s:
+                    out[tm] = (b, ts)
+                break
+    return out
+
+
+def trace_arc(pts, d, alliance, roster, past, back_s=1.5, ball_m=0.15, bottom=690):
+    """Who shot a ball first seen in mid-air (70% of E8's flights into a hub
+    were picked up near the apex against the crowd, where a straight-line
+    trace goes sideways and finds nobody).
+
+    Fit the arc -- x linear in time, y with gravity, g in pixels from the
+    ball's own size (9.8 m/s^2 * d px / 0.15 m) -- run it backwards, and
+    ask at each step which alliance robot was THERE THEN."""
+    t = np.array([q[0] for q in pts]) - pts[0][0]
+    if len(t) < 6 or t[-1] < 0.1:
+        return None
+    x = np.array([q[1][0] for q in pts]); y = np.array([q[1][1] for q in pts])
+    g = 9.8 * d / ball_m
+    A = np.stack([np.ones_like(t), t], 1)
+    (x0, vx), _, _, _ = np.linalg.lstsq(A, x, rcond=None)
+    (y0, vy), _, _, _ = np.linalg.lstsq(A, y - 0.5 * g * t ** 2, rcond=None)
+    # a ball rising out of a robot moves UP the image as time runs forward,
+    # so running back it must come down: no descent, no launch to find
+    for i in range(1, int(back_s * 60) + 1):
+        s = -i / 60
+        q = (x0 + vx * s, y0 + vy * s + 0.5 * g * s * s)
+        if q[1] > bottom or not 0 <= q[0] <= 1920:
+            return None
+        if i % 2:
+            continue
+        here = as_of(past, pts[0][0] + s, keep_s=0.25)
+        hits = [(math.dist(_c(b), q), tm) for tm, (b, _) in here.items()
+                if roster[tm] == alliance and inside(grow(b, 0.2), q)]
+        if hits:
+            return min(hits)[1], "arc", q
+    return None
 
 
 def trace_back(pts, alliance, roster, last, back_s=1.0, keep_s=1.5):
@@ -248,17 +315,20 @@ def trace_back(pts, alliance, roster, last, back_s=1.0, keep_s=1.5):
     k = min(len(pts) - 1, 6)
     t1, p1 = pts[k]
     v = ((p1[0] - p0[0]) / (t1 - t0), (p1[1] - p0[1]) / (t1 - t0))
-    cands = [(tm, b) for tm, (b, ts) in last.items()
+    # A robot seen now beats one remembered where it last was: on Einstein 1
+    # 2046's 1.5 s-old position covered the spot 2910 (bumper legible) was
+    # shooting from, the nearer centre won, and 2046 got 2910's shots.
+    cands = [(tm, b, t0 - ts > 0.1) for tm, (b, ts) in last.items()
              if roster[tm] == alliance and t0 - ts <= keep_s]
     if not cands:
         return None
     for i in range(0, int(back_s * 60) + 1):
         q = (p0[0] - v[0] * i / 60, p0[1] - v[1] * i / 60)
-        hits = [(math.dist(_c(b), q), tm) for tm, b in cands if inside(grow(b, 0.3), q)]
+        hits = [(stale, math.dist(_c(b), q), tm) for tm, b, stale in cands if inside(grow(b, 0.3), q)]
         if hits:
-            return min(hits)[1], ("at_start" if i == 0 else "traced"), q
+            return min(hits)[2], ("at_start" if i == 0 else "traced"), q
     best = None
-    for tm, b in cands:
+    for tm, b, _ in cands:
         c = _c(b)
         for i in range(0, int(back_s * 60) + 1, 3):
             q = (p0[0] - v[0] * i / 60, p0[1] - v[1] * i / 60)
