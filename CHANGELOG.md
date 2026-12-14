@@ -55,6 +55,12 @@ the build rather than publishing an empty release.
   against division fuel OPR (`opr_check.py`, a proxy -- Einstein roles differ) the old
   split-each-make credit scored 10.5% mean share error, no better than an equal split
   (10.4%); shot share 6.9%. `audit.py` draws sampled flights for labelling by eye.
+  Why shots get no shooter (`why_unnamed.py`): for ~80% of rising unnamed shots no robot was
+  detected where the ball started. The detector finds ~2.5 of 6 robots a frame (24-52% of
+  frames per robot, 868 4%); 1280 px, a top-view crop and YOLOE text prompts did not raise it.
+  A robot seen twice within 3 s is now filled in between: E8 shots with a shooter 331 -> 413,
+  OPR share error 6.5%. Longer gaps named more (6 s, 10 s) without improving that. Tried and
+  dropped: a stricter hub mouth (7.9%), counting balls fired up out of robots (16.9%).
 
 ## v0.6.0 — 2026-11-18
 

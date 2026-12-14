@@ -140,7 +140,7 @@ def run(cfg, out=None, window=(0.2, 2.0), rename=False):
 
     rob_trk = BallTracker(start_conf=0.3, max_missing=int(0.5 * fps), gate_sizes=0.8)
     ball_trk = BallTracker(start_conf=0.25, max_missing=15, new_gate_sizes=4.0)
-    ident = appearance_names(cfg, roster, reads) if cfg.get("emb") else None
+    ident = appearance_names(cfg, roster, reads, cfg.get("gap_s", 3.0), fps) if cfg.get("emb") else None
     votes = defaultdict(Counter)
     colour = defaultdict(Counter)
     last = {}                                 # team -> (box, t)
@@ -347,7 +347,7 @@ def roster_of(roster, al):
     return sorted(int(t) for t, a in roster.items() if a == al)
 
 
-def appearance_names(cfg, roster, reads):
+def appearance_names(cfg, roster, reads, gap_s=3.0, fps=60.0):
     """frame -> {team: box}: every robot detection named by a classifier on
     ResNet-18 embeddings, trained on this match's own bumper reads (97.3%
     within-alliance on 10 s blocks held out, E8). One box per team a frame:
@@ -399,11 +399,30 @@ def appearance_names(cfg, roster, reads):
                     m = M[ii[a]]
                     out[f][ts[b]] = (float(m[1]), float(m[2]), float(m[3]), float(m[4]))
     # hold each name for the two frames until the next embedded frame
-    full = {}
+    full = defaultdict(dict)
     for f, d in out.items():
         for k in range(3):
-            full[f + k] = d
-    return full
+            full[f + k].update(d)
+    # Fill the gaps: robots were named in only 24-52% of frames (the detector
+    # finds ~2.5 of 6 a frame), and most shots with no shooter started where
+    # no robot had been found. A robot seen at A and again at B, up to
+    # gap_s apart and not far moved, was on the line between.
+    by_team = defaultdict(list)
+    for f in sorted(out):
+        for tm, b in out[f].items():
+            by_team[tm].append((f, b))
+    for tm, seq in by_team.items():
+        for (fa, ba), (fb, bb) in zip(seq, seq[1:]):
+            if not 3 < fb - fa <= gap_s * fps:
+                continue
+            if math.dist(_c(ba), _c(bb)) > 3 * (ba[2] - ba[0]):
+                continue
+            for f in range(fa + 3, fb):
+                if tm in full.get(f, {}):
+                    continue
+                u = (f - fa) / (fb - fa)
+                full[f][tm] = tuple(ba[i] + u * (bb[i] - ba[i]) for i in range(4))
+    return dict(full)
 
 
 def name_by_tracks(f, t, by, rob_trk, reads, votes, colour, roster, last, named_by):

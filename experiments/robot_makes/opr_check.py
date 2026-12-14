@@ -30,13 +30,14 @@ def opr(ev):
     x = np.linalg.lstsq(A, np.array(y, float), rcond=None)[0]
     return {t: x[i] for t, i in idx.items()}
 errs = []
+KEY = os.environ.get("KEY", "makes_by_robot")
 for arg in sys.argv[1:]:
     cfgp, evs = arg.split(":"); cfg = json.load(open(cfgp))
     o = {}
     for ev in evs.split(","): o.update({t: v for t, v in opr(ev).items()})
     res = json.load(open(sys.argv[0].replace("opr_check.py", "") + cfg.get("attr", Path(cfgp).stem + "_attr.json")))["res"]
     for a, ts in cfg["roster"].items():
-        so = sum(o[t] for t in ts); sm = sum(res["makes_by_robot"][str(t)] or 0 for t in ts) or 1
-        e = sum(abs(o[t] / so - (res["makes_by_robot"][str(t)] or 0) / sm) for t in ts) / 3; errs.append(e)
-        print(cfgp, a, " ".join(f"{t}: {(res['makes_by_robot'][str(t)] or 0) / sm:.0%} vs {o[t] / so:.0%}" for t in ts), f"err {e:.0%}")
+        so = sum(o[t] for t in ts); sm = sum(res[KEY][str(t)] or 0 for t in ts) or 1
+        e = sum(abs(o[t] / so - (res[KEY][str(t)] or 0) / sm) for t in ts) / 3; errs.append(e)
+        print(cfgp, a, " ".join(f"{t}: {(res[KEY][str(t)] or 0) / sm:.0%} vs {o[t] / so:.0%}" for t in ts), f"err {e:.0%}")
 print(f"mean share error {np.mean(errs):.1%}")
