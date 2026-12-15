@@ -99,6 +99,10 @@ the build rather than publishing an empty release.
   runner-up. Hubs: template matching against E8's (`hub_*.png`), 7 of 8 within 1 px of the
   hand-set boxes. Alliance makes: the official TBA hub count once the match is known; the
   video gives only each robot's share. Writes `scouting.json`.
+  The 2026-11 bake-off detectors find no more robots than scout_relabel.pt on Einstein 1 (30
+  frames, conf 0.3, robots per frame blue/red): scout_relabel 1.40/1.50, base YOLO26s
+  1.47/1.67, 1280 1.23/1.43, P2 1.37/1.53, m 1.33/1.47. The rest are out of the broadcast's
+  view, not missed, so swapping detectors does not help naming.
 
 ## v0.6.0 — 2026-11-18
 
