@@ -5601,6 +5601,65 @@ def test_youtube_bot_check_is_not_a_dead_video():
           "raise SystemExit" in src[i:i + 600] and src.index("if fail == download.BLOCKED:") < src.index("led.record(yt, fail"))
 
 
+def test_robot_makes_scouting():
+    """experiments/robot_makes: bumper reads name teams, the reads find the
+    match on TBA, and each robot's makes get a sampling range.
+
+    Reads from E8's OCR: "13123" is 1323 with a doubled digit, "S90h" is 4065
+    read upside down; 254 must not absorb 2540's reads. guess_teams must pick
+    the match all six teams explain over one that explains the same reads
+    with five, and tell a best-of-three apart by the official hub totals.
+    """
+    root = Path(__file__).resolve().parent.parent
+    sys.path.insert(0, str(root / "experiments" / "robot_makes"))
+    import attribute as A
+    import guess_teams as G
+    import scout_match as S
+    roster = {4065: "blue", 4414: "blue", 1323: "blue", 8613: "red", 6800: "red", 254: "red"}
+    check("robot_makes: a doubled digit still names 1323", A.to_team("13123", roster) == 1323)
+    check("robot_makes: an upside-down bumper names 4065", A.to_team("S90h", roster) == 4065)
+    check("robot_makes: 2540 is not 254", A.to_team("2540", roster) is None)
+    check("robot_makes: noise names nobody", A.to_team("FIRST", roster) is None)
+
+    def m(key, blue, red):
+        return {"key": key, "alliances": {"blue": {"team_keys": [f"frc{t}" for t in blue]},
+                                          "red": {"team_keys": [f"frc{t}" for t in red]}}}
+    six = ([4065, 4414, 1323], [8613, 6800, 254])
+    fake = {
+        "f1m1": m("f1m1", *six), "f1m2": m("f1m2", *six),
+        "qm9": m("qm9", [4065, 4414, 1323], [8613, 6800, 9999]),      # five of the six
+        "qmB": m("qmB", [4065, 4414, "1323B"], [8613, 6800, 254]),    # offseason B team
+    }
+    breakdown = {"f1m1": (600, 500), "f1m2": (650, 580)}
+    saved = G.tba
+
+    def tba(path):
+        if path.startswith("team/"):
+            return list(fake.values())
+        k = path.split("/")[1]
+        b, r = breakdown[k]
+        return {"score_breakdown": {"blue": {"hubScore": {"totalCount": b}},
+                                    "red": {"hubScore": {"totalCount": r}}}}
+    G.tba = tba
+    try:
+        texts = ["4065"] * 30 + ["4414"] * 25 + ["1323"] * 20 + ["8613"] * 15 + ["6800"] * 12 + ["254"] * 9 + ["777"] * 3
+        g = G.guess(texts, {"blue": 648, "red": 583}, verbose=False)
+        check("robot_makes: the match all six teams explain wins", g and g["match"] in ("f1m1", "f1m2"))
+        check("robot_makes: replays told apart by hub totals", g and g["match"] == "f1m2")
+        check("robot_makes: alliances come from TBA", g and g["roster"] == {"blue": [1323, 4065, 4414], "red": [254, 6800, 8613]})
+        g2 = G.guess(texts, None, verbose=False)
+        check("robot_makes: without totals a replay is reported as ambiguous", g2 and len(g2["ambiguous"]) == 1)
+    finally:
+        G.tba = saved
+
+    ros = {"blue": [1, 2, 3], "red": [4, 5, 6]}
+    launches = [[0, 1, "x", [0, 0]]] * 60 + [[0, 2, "x", [0, 0]]] * 30 + [[0, 3, "x", [0, 0]]] * 10 + [[0, 4, "x", [0, 0]]] * 5
+    lo, hi = S.share_range(launches, ros)
+    check("robot_makes: range brackets the share", lo[1] < 0.6 < hi[1] and lo[3] < 0.1 < hi[3])
+    check("robot_makes: fewer shots, wider range", (hi[3] - lo[3]) / 0.1 > (hi[1] - lo[1]) / 0.6)
+    check("robot_makes: a robot never seen shooting has share 0", hi[5] == 0 and lo[4] == 1.0)
+
+
 def main() -> int:
     for fn in (test_cuts, test_clustering, test_crop_bands, test_formats,
                test_format_tuning, test_district_catalogue,
@@ -5631,7 +5690,8 @@ def main() -> int:
                test_unpaint_relabel_names_and_cut, test_count_einstein_helpers,
                test_onnx_decoders, test_watchtower_app,
                test_drop_test_fit, test_cli_aliases,
-               test_model_is_primary_on_gpu, test_youtube_bot_check_is_not_a_dead_video):
+               test_model_is_primary_on_gpu, test_youtube_bot_check_is_not_a_dead_video,
+               test_robot_makes_scouting):
         fn()
     print(f"\n{PASSED} passed, {len(FAILED)} failed")
     for f in FAILED:

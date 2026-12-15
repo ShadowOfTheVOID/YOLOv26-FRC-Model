@@ -108,6 +108,12 @@ the build rather than publishing an empty release.
   per-robot answer key. Shares from launches with all three of the alliance placed within
   0.5 s (cfg "full_view", off): Daly's split agrees to 1% across E8/E4 but Archimedes swings
   23% (7407 38% -> 4%); OPR 7.8%, repeat 11.8% -- too few shots left (220-565 a match).
+  Each robot's makes now carry an 80% range (shots resampled 1,000 times; sampling noise
+  only, not misnamed shots): E8 4414 374-441, 4065 33-67 from 12 shots seen. In
+  `scouting.json` as `makes_80pct`. `cache_dets.py` runs on CUDA or Apple MPS when present
+  (it never chose the GPU) and copies boxes to the CPU first (`.numpy()` on a GPU tensor
+  raises; every run so far was on CPU). Tests: bumper reads to teams, the match guess against
+  a fake TBA (six teams beat five, replays split by hub totals), the range.
 
 ## v0.6.0 — 2026-11-18
 

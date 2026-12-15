@@ -90,6 +90,26 @@ def find_hubs(video, out_jpg):
     return found
 
 
+def share_range(launches, roster, n=1000, seed=0):
+    """10th-90th percentile of each robot's share of its alliance's shots,
+    resampling the shots with replacement. Sampling noise only: a shot
+    credited to the wrong robot, or a robot out of view, is not in it.
+    E8: 4065's 12 shots of blue's 163 give 5-10% (33-67 of 678 makes);
+    254's 117 of red's 295 give 36-44%."""
+    import numpy as np
+    rng = np.random.default_rng(seed)
+    lo, hi = {}, {}
+    for al in ("blue", "red"):
+        who = np.array([l[1] for l in launches if l[1] in roster[al]])
+        for t in roster[al]:
+            if len(who) == 0:
+                lo[t] = hi[t] = 0.0
+                continue
+            s = (rng.choice(who, (n, len(who))) == t).mean(1)
+            lo[t], hi[t] = float(np.percentile(s, 10)), float(np.percentile(s, 90))
+    return lo, hi
+
+
 def box(s):
     v = [int(x) for x in s.split(",")]
     assert len(v) == 4, "hub box is x,y,w,h"
@@ -195,16 +215,21 @@ def main():
     except Exception:
         pass
     print(f"\nalliance makes ({src}): blue {total['blue']}  red {total['red']}")
+    roster_al = {t: al for al in ("blue", "red") for t in roster[al]}
+    lo, hi = share_range(json.load(open(p["out"]))["launches"], roster)
     out = {}
     for al in ("blue", "red"):
         for t in roster[al]:
             v = res["makes_by_robot"][str(t)] or 0
             out[t] = v * total[al] / res["makes"][al] if res["makes"][al] else 0
-            print(f"  {al:4} {t:>5}  makes {out[t]:6.1f}   "
+            r = f"{lo[t] * total[al]:.0f}-{hi[t] * total[al]:.0f}"
+            print(f"  {al:4} {t:>5}  makes {out[t]:6.1f}  (80%: {r:>9})   "
                   f"shots seen {res['shots_by_robot'].get(str(t), 0):4}   placed {res['placed'][str(t)]:.0%} of frames")
     print("A robot placed in few frames is undercounted: treat its number as a floor.")
     json.dump({"match": a.match, "roster": roster, "alliance_makes": total, "source": src,
                "makes_by_robot": {str(t): round(v, 1) for t, v in out.items()},
+               "makes_80pct": {str(t): [round(lo[t] * total[roster_al[t]]), round(hi[t] * total[roster_al[t]])]
+                               for t in out},
                "placed": res["placed"]}, open(work / "scouting.json", "w"), indent=1)
     print(work / "scouting.json")
     if a.review:
