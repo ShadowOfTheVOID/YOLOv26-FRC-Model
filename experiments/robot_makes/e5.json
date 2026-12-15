@@ -1,0 +1,43 @@
+{
+ "dets": "e5_dets.npy",
+ "fps": 60.0,
+ "hubs": {
+  "blue": [
+   394,
+   204,
+   200,
+   78
+  ],
+  "red": [
+   1380,
+   207,
+   188,
+   77
+  ]
+ },
+ "checkpoints": [
+  [
+   182,
+   {
+    "blue": 594,
+    "red": 682
+   }
+  ]
+ ],
+ "colour": "e5_colour.json",
+ "ocr": "e5_ocr.json",
+ "roster": {
+  "blue": [
+   3506,
+   2056,
+   6329
+  ],
+  "red": [
+   7407,
+   5940,
+   9470
+  ]
+ },
+ "emb": "e5_emb.npy",
+ "attr": "e5_attr.json"
+}

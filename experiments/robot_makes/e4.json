@@ -1,0 +1,43 @@
+{
+ "dets": "e4_dets.npy",
+ "fps": 59.94,
+ "hubs": {
+  "blue": [
+   385,
+   190,
+   200,
+   78
+  ],
+  "red": [
+   1352,
+   205,
+   188,
+   77
+  ]
+ },
+ "checkpoints": [
+  [
+   182,
+   {
+    "blue": 479,
+    "red": 807
+   }
+  ]
+ ],
+ "colour": "e4_colour.json",
+ "ocr": "e4_ocr.json",
+ "roster": {
+  "blue": [
+   6324,
+   4946,
+   2337
+  ],
+  "red": [
+   4065,
+   4414,
+   1323
+  ]
+ },
+ "emb": "e4_emb.npy",
+ "attr": "e4_attr.json"
+}
