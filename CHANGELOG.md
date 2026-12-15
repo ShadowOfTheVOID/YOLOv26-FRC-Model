@@ -103,6 +103,11 @@ the build rather than publishing an empty release.
   frames, conf 0.3, robots per frame blue/red): scout_relabel 1.40/1.50, base YOLO26s
   1.47/1.67, 1280 1.23/1.43, P2 1.37/1.53, m 1.33/1.47. The rest are out of the broadcast's
   view, not missed, so swapping detectors does not help naming.
+  `scout_match.py --review` writes review.mp4 (robot names, each shot flashed with its shooter,
+  running shots per robot), H.264 so it plays on a phone -- the way to check a match with no
+  per-robot answer key. Shares from launches with all three of the alliance placed within
+  0.5 s (cfg "full_view", off): Daly's split agrees to 1% across E8/E4 but Archimedes swings
+  23% (7407 38% -> 4%); OPR 7.8%, repeat 11.8% -- too few shots left (220-565 a match).
 
 ## v0.6.0 — 2026-11-18
 

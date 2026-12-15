@@ -107,6 +107,8 @@ def main():
     ap.add_argument("--weights", default="scout_relabel.pt")
     ap.add_argument("--work", help="folder for cached steps (default: VIDEO's stem)")
     ap.add_argument("--preview", action="store_true")
+    ap.add_argument("--review", action="store_true",
+                    help="also write review.mp4: robot names and each shot with its shooter")
     a = ap.parse_args()
     import cv2, numpy as np
 
@@ -205,6 +207,10 @@ def main():
                "makes_by_robot": {str(t): round(v, 1) for t, v in out.items()},
                "placed": res["placed"]}, open(work / "scouting.json", "w"), indent=1)
     print(work / "scouting.json")
+    if a.review:
+        from review_clip import render
+        print("  writing review video ...", flush=True)
+        print(render(video, cfg, p["out"], work / "review.mp4"))
 
 
 if __name__ == "__main__":

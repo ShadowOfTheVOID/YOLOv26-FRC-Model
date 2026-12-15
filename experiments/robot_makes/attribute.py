@@ -212,7 +212,12 @@ def run(cfg, out=None, window=(0.2, 2.0), rename=False):
                         if who is None:
                             who = trace_arc(tr["pts"], float(np.median(tr["d"])), a, roster, past)
                         if who is not None:
-                            launches.append([tr["t0"], who[0], who[1], who[2], a])
+                            t0 = tr["t0"]
+                            # how many of the shooting alliance were placed
+                            # within 0.5 s of the launch (cfg "full_view")
+                            nv = sum(1 for tm, q in past.items() if roster[tm] == a
+                                     and q and any(abs(tq - t0) <= 0.5 for tq, _ in q))
+                            launches.append([t0, who[0], who[1], who[2], a, nv])
                         flights.append([round(tr["t0"], 3), a, who[0] if who else None,
                                         [[round(pt[0], 3), round(pt[1][0]), round(pt[1][1])] for pt in tr["pts"][:20]]])
                     break
@@ -258,6 +263,11 @@ def run(cfg, out=None, window=(0.2, 2.0), rename=False):
     # (10.5% vs 10.4% mean share error over E8 + E1); shot share was 6.9%.
     nmake = {a: sum(1 for _, x in makes if x == a) for a in ("blue", "red")}
     shots = Counter(l[1] for l in launches)
+    if cfg.get("full_view"):
+        # Shares only from launches with all three of the alliance placed
+        # around them: a robot that is often hidden is then not short of
+        # shots just for being hidden.
+        shots = Counter(l[1] for l in launches if l[5] >= 3)
     # A shot can only be credited to a robot that is placed at the launch, so
     # a robot placed in fewer frames loses shots for being hidden, not for
     # shooting less (E1: 868 placed in 4% of frames before robot_fill).
@@ -274,7 +284,7 @@ def run(cfg, out=None, window=(0.2, 2.0), rename=False):
     res = {"makes_by_robot": makes_by, "shots_by_robot": {str(k): v for k, v in shots.items()},
            "makes": nmake,
            "credit": {str(k): round(v, 1) for k, v in sorted(credit.items(), key=lambda kv: (roster[kv[0]], kv[0]))},
-           "unattributed": dict(unattributed), "launches": len(launches),
+           "unattributed": dict(unattributed), "launches": len(launches), "full_view_launches": sum(1 for l in launches if l[5] >= 3),
            "how": dict(Counter(l[2] for l in launches)), "named": dict(named_by), "placed": {str(k): round(v, 3) for k, v in frac.items()}, "launch_names": dict(renamed)}
     if out:
         np.save(out.replace(".json", "_slots.npy"), np.array(hist, dtype=np.float32))
