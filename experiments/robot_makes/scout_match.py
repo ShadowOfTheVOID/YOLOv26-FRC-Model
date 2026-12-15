@@ -1,13 +1,15 @@
 """Per-robot makes for one match video, every step in one command.
 
-    python scout_match.py VIDEO --match 2026cmptx_f1m8 \
-        --hub-blue 386,190,200,78 --hub-red 1353,205,188,77 [--weights scout_relabel.pt]
+    python scout_match.py VIDEO [--weights scout_relabel.pt]
+
+Nothing else is needed on an Einstein-style broadcast: the hubs are found by
+template matching (hubs.jpg shows where) and the teams from the bumpers.
 
     python scout_match.py VIDEO --preview      # frame.jpg with a grid, to read the hub boxes off
 
-Hub boxes are x,y,w,h of each hub's top (the funnel) in the 1920x1080 frame,
-as in e8.json. The roster comes from TBA (--match), or give --blue/--red
-team lists. Each step's output is cached in --work (default VIDEO's stem), so a
+--hub-blue/--hub-red x,y,w,h override the found hubs. Hub boxes are x,y,w,h of each hub's top (the funnel) in the 1920x1080 frame,
+as in e8.json. The six teams are read off the bumpers and the match found
+on TBA (guess_teams.py); --match KEY or --blue/--red override that. Each step's output is cached in --work (default VIDEO's stem), so a
 rerun only redoes what is missing.
 
 Needs a broadcast where bumper numbers are readable: robots are named from
@@ -46,6 +48,48 @@ def step(out, cmd):
     subprocess.run([sys.executable, "-I", *map(str, cmd)], check=True)
 
 
+def find_hubs(video, out_jpg):
+    """Hub boxes by template matching against Einstein 8's hubs (hub_*.png:
+    the funnel with 20/40/90 px of context left-right/above/below), median of
+    five frames, each hub searched in its half of the picture. On E1/E4/E5/E8
+    against hand-set boxes: 7 of 8 within 1 px; E1's red hub 6 px off, and by
+    eye the found box (scaled 1.04: E1's camera is a little closer) fits the
+    hood better than the hand-set one. Counting tolerates +-10 px. Scores 0.71-0.97 there; below 0.5 it is
+    probably another broadcast's camera and the boxes are refused."""
+    import cv2, numpy as np
+    here = Path(__file__).resolve().parent
+    cap = cv2.VideoCapture(str(video)); ims = []
+    for t in (20, 50, 80, 110, 140):
+        cap.set(cv2.CAP_PROP_POS_MSEC, t * 1000); ok, im = cap.read()
+        if ok:
+            ims.append(im)
+    sizes = {"blue": (200, 78), "red": (188, 77)}
+    found = {}
+    for a, (w, h) in sizes.items():
+        tpl = cv2.imread(str(here / f"hub_{a}.png"), cv2.IMREAD_GRAYSCALE)
+        votes = []
+        for im in ims:
+            g = cv2.cvtColor(im, cv2.COLOR_BGR2GRAY)
+            off = 0 if a == "blue" else g.shape[1] // 2
+            half = g[:g.shape[0] * 5 // 9, off:off + g.shape[1] // 2]
+            best = None
+            for s in np.arange(0.9, 1.101, 0.02):
+                r = cv2.matchTemplate(half, cv2.resize(tpl, None, fx=s, fy=s), cv2.TM_CCOEFF_NORMED)
+                _, mx, _, loc = cv2.minMaxLoc(r)
+                if best is None or mx > best[0]:
+                    best = (mx, s, loc)
+            mx, s, (lx, ly) = best
+            votes.append((lx + off + 20 * s, ly + 40 * s, w * s, h * s, mx))
+        v = np.median(np.array(votes), axis=0)
+        found[a] = ([int(round(q)) for q in v[:4]], float(v[4]))
+    im = ims[0].copy()
+    for a, ((x, y, w, h), sc) in found.items():
+        cv2.rectangle(im, (x, y), (x + w, y + h), (255, 0, 0) if a == "blue" else (0, 0, 255), 2)
+        cv2.putText(im, f"{a} {sc:.2f}", (x, y - 6), 0, 0.7, (255, 255, 255), 2)
+    cv2.imwrite(str(out_jpg), im)
+    return found
+
+
 def box(s):
     v = [int(x) for x in s.split(",")]
     assert len(v) == 4, "hub box is x,y,w,h"
@@ -81,16 +125,13 @@ def main():
         print(work / "frame.jpg")
         return
     if not (a.hub_blue and a.hub_red):
-        ap.error("--hub-blue and --hub-red are needed (see --preview)")
-    if a.match:
-        m = tba(f"match/{a.match}/simple")
-        roster = {al: [int(t[3:]) for t in m["alliances"][al]["team_keys"]] for al in ("blue", "red")}
-    elif a.blue and a.red:
-        roster = {"blue": [int(t) for t in a.blue.split(",")], "red": [int(t) for t in a.red.split(",")]}
-    else:
-        ap.error("give --match or --blue and --red")
-    print("roster", roster, f"{fps:.2f} fps")
-
+        found = find_hubs(video, work / "hubs.jpg")
+        for al, (b, sc) in found.items():
+            print(f"  {al} hub found at {b} (match {sc:.2f}; check {work / 'hubs.jpg'})")
+            if sc < 0.5:
+                sys.exit(f"{al} hub not found with confidence: give --hub-blue/--hub-red (see --preview)")
+        a.hub_blue = a.hub_blue or found["blue"][0]
+        a.hub_red = a.hub_red or found["red"][0]
     p = {k: work / f for k, f in (("dets", "dets.npy"), ("ocr", "ocr.json"), ("emb", "emb.npy"),
                                   ("colour", "colour.json"), ("fill", "fill.npy"), ("cfg", "cfg.json"),
                                   ("out", "makes.json"))}
@@ -114,6 +155,22 @@ def main():
                                                           "ball_area": ball, "zones": zones}]}),
                             str(video), every=0.05)
         json.dump(r, open(p["colour"], "w"))
+    if a.match:
+        m = tba(f"match/{a.match}/simple")
+        roster = {al: [int(t[3:]) for t in m["alliances"][al]["team_keys"]] for al in ("blue", "red")}
+    elif a.blue and a.red:
+        roster = {"blue": [int(t) for t in a.blue.split(",")], "red": [int(t) for t in a.red.split(",")]}
+    else:
+        # read off the bumpers and looked up on TBA: right on all four
+        # Einstein videos, 809-1235 reads explained vs 563-776 for the next match
+        from guess_teams import guess
+        g = guess([r[5] for r in json.load(open(p["ocr"]))], json.load(open(p["colour"])))
+        if g is None or g["fewest_reads"] < 3:
+            sys.exit("could not tell the match from the bumpers: give --match or --blue/--red")
+        roster = g["roster"]
+        a.match = g["match"]
+        print(f"  match {g['match']} (from bumper reads)" + (f", also possible: {g['ambiguous']}" if g["ambiguous"] else ""))
+    print("roster", roster, f"{fps:.2f} fps")
     cfg = {"dets": str(p["dets"]), "fps": fps, "hubs": {"blue": a.hub_blue, "red": a.hub_red},
            "colour": str(p["colour"]), "ocr": str(p["ocr"]), "emb": str(p["emb"]), "roster": roster}
     json.dump(cfg, open(p["cfg"], "w"), indent=1)
@@ -123,12 +180,31 @@ def main():
     step(p["out"], [HERE / "attribute.py", p["cfg"], p["out"]])
 
     res = json.load(open(p["out"]))["res"]
-    print(f"\nalliance makes (colour counter): blue {res['makes']['blue']}  red {res['makes']['red']}")
+    # Offline, the official hub count is known: use it for the alliance total
+    # and the video only for each robot's share (the colour counter was 7.6%
+    # off on the four Einstein matches).
+    total, src = dict(res["makes"]), "colour counter"
+    try:
+        sb = tba(f"match/{a.match}")["score_breakdown"]
+        total = {al: sb[al]["hubScore"]["totalCount"] for al in ("blue", "red")}
+        src = f"official, TBA {a.match}"
+        print(f"\ncolour counter blue {res['makes']['blue']} red {res['makes']['red']} vs official "
+              f"{total['blue']} / {total['red']}")
+    except Exception:
+        pass
+    print(f"\nalliance makes ({src}): blue {total['blue']}  red {total['red']}")
+    out = {}
     for al in ("blue", "red"):
         for t in roster[al]:
-            print(f"  {al:4} {t:>5}  makes {res['makes_by_robot'][str(t)] or 0:6.1f}   "
+            v = res["makes_by_robot"][str(t)] or 0
+            out[t] = v * total[al] / res["makes"][al] if res["makes"][al] else 0
+            print(f"  {al:4} {t:>5}  makes {out[t]:6.1f}   "
                   f"shots seen {res['shots_by_robot'].get(str(t), 0):4}   placed {res['placed'][str(t)]:.0%} of frames")
     print("A robot placed in few frames is undercounted: treat its number as a floor.")
+    json.dump({"match": a.match, "roster": roster, "alliance_makes": total, "source": src,
+               "makes_by_robot": {str(t): round(v, 1) for t, v in out.items()},
+               "placed": res["placed"]}, open(work / "scouting.json", "w"), indent=1)
+    print(work / "scouting.json")
 
 
 if __name__ == "__main__":

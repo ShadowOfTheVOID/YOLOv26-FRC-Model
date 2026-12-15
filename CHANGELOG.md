@@ -92,6 +92,13 @@ the build rather than publishing an empty release.
   Visibility correction (`vis_norm`, off): a robot placed in fewer frames loses shots for being
   hidden, so divide its shots by (fraction placed) ** a. a 0.5: OPR 6.5% / repeat 6.6%; a 1:
   6.4 / 7.6; off 7.2 / 4.8. The checks disagree, so it stays off.
+  `scout_match.py VIDEO` now needs nothing else on an Einstein-style broadcast. Teams: the
+  bumper reads' most-read numbers are looked up on TBA and the match whose six teams explain
+  the most reads wins (`guess_teams.py`; same-team replays told apart by hub totals) --
+  right match and colours on all four videos, 809-1235 reads explained vs 563-776 for the
+  runner-up. Hubs: template matching against E8's (`hub_*.png`), 7 of 8 within 1 px of the
+  hand-set boxes. Alliance makes: the official TBA hub count once the match is known; the
+  video gives only each robot's share. Writes `scouting.json`.
 
 ## v0.6.0 — 2026-11-18
 
