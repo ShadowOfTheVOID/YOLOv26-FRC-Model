@@ -39,5 +39,6 @@
   ]
  },
  "emb": "e4_emb.npy",
- "attr": "e4_attr.json"
+ "attr": "e4_attr.json",
+ "fill": "e4_fill.npy"
 }

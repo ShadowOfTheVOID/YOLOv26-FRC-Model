@@ -75,6 +75,12 @@ the build rather than publishing an empty release.
   Naming whole robot tracks (`track_names`, cfg "tracks", off) was worse on held-out bumper reads
   (`idcheck_tracks.py`: E8 97.3% per frame vs 92.4% per track; 6800 65%) because the robot
   tracker swaps robots that pass close; voting over 2 crops each side gains <1 point.
+  Scored on all four Einstein matches with no hand count (`evaluate.py`, `variants.py`): OPR
+  share error over 8 alliances plus how differently the same alliance splits its makes in two
+  matches (Daly E8/E4, Archimedes E1/E5). base 7.1% / 7.7%, no gap fill 7.4 / 7.4, robot_fill
+  7.2 / **4.8**, apex 7.8 / 8.9, track names 6.9 / 8.6, fill+tracks 7.2 / 4.8. `robot_fill`
+  is now on in the e*.json configs: same OPR error, and Archimedes' split agrees across its
+  two matches (11% -> 6% apart). Two repeat alliances is thin evidence.
 
 ## v0.6.0 — 2026-11-18
 

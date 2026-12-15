@@ -39,5 +39,6 @@
   ]
  },
  "emb": "e5_emb.npy",
- "attr": "e5_attr.json"
+ "attr": "e5_attr.json",
+ "fill": "e5_fill.npy"
 }

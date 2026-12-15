@@ -66,5 +66,6 @@
    254
   ]
  },
- "emb": "e8_emb.npy"
+ "emb": "e8_emb.npy",
+ "fill": "e8_fill.npy"
 }
