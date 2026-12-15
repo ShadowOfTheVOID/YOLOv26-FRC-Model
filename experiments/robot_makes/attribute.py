@@ -160,6 +160,7 @@ def run(cfg, out=None, window=(0.2, 2.0), rename=False):
     hubs = {a: tuple(v) for a, v in cfg["hubs"].items()}
     zones = {a: (x - w / 2, y - h, x + w * 1.5, y + h) for a, (x, y, w, h) in hubs.items()}
     named_by = Counter()
+    seen = Counter()                          # team -> frames it was placed
 
     for f in range(n):
         t = f / fps
@@ -172,6 +173,7 @@ def run(cfg, out=None, window=(0.2, 2.0), rename=False):
                 named_by["appearance"] += 1
         else:
             visible = name_by_tracks(f, t, by, rob_trk, reads, votes, colour, roster, last, named_by)
+        seen.update(visible.keys())
         for tm, (b, ts) in last.items():
             hist.append((f, tm, *b, tm in visible))
 
@@ -256,6 +258,14 @@ def run(cfg, out=None, window=(0.2, 2.0), rename=False):
     # (10.5% vs 10.4% mean share error over E8 + E1); shot share was 6.9%.
     nmake = {a: sum(1 for _, x in makes if x == a) for a in ("blue", "red")}
     shots = Counter(l[1] for l in launches)
+    # A shot can only be credited to a robot that is placed at the launch, so
+    # a robot placed in fewer frames loses shots for being hidden, not for
+    # shooting less (E1: 868 placed in 4% of frames before robot_fill).
+    # vis_norm = a divides its shots by (fraction of frames placed) ** a.
+    frac = {tm: seen[tm] / n for tm in roster}
+    a_vis = cfg.get("vis_norm", 0)
+    if a_vis:
+        shots = Counter({tm: v / max(frac[tm], 0.05) ** a_vis for tm, v in shots.items()})
     makes_by = {}
     for a in ("blue", "red"):
         tot = sum(v for tm, v in shots.items() if roster[tm] == a)
@@ -265,7 +275,7 @@ def run(cfg, out=None, window=(0.2, 2.0), rename=False):
            "makes": nmake,
            "credit": {str(k): round(v, 1) for k, v in sorted(credit.items(), key=lambda kv: (roster[kv[0]], kv[0]))},
            "unattributed": dict(unattributed), "launches": len(launches),
-           "how": dict(Counter(l[2] for l in launches)), "named": dict(named_by), "launch_names": dict(renamed)}
+           "how": dict(Counter(l[2] for l in launches)), "named": dict(named_by), "placed": {str(k): round(v, 3) for k, v in frac.items()}, "launch_names": dict(renamed)}
     if out:
         np.save(out.replace(".json", "_slots.npy"), np.array(hist, dtype=np.float32))
         json.dump({"res": res, "launches": [(round(l[0], 3), l[1], l[2], [round(l[3][0]), round(l[3][1])])

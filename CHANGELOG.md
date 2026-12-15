@@ -81,6 +81,17 @@ the build rather than publishing an empty release.
   7.2 / **4.8**, apex 7.8 / 8.9, track names 6.9 / 8.6, fill+tracks 7.2 / 4.8. `robot_fill`
   is now on in the e*.json configs: same OPR error, and Archimedes' split agrees across its
   two matches (11% -> 6% apart). Two repeat alliances is thin evidence.
+  `scout_match.py`: one command per video -- detector, bumper OCR, embeddings, colour counter,
+  robot_fill, attribution -- cached per step, roster from TBA (`--match`) or `--blue/--red`,
+  only the two hub boxes by hand (`--preview` draws a grid to read them off). The colour
+  counter's ball seed is the median confident fuel box (256-287 px on the four matches);
+  final alliance totals 7.6% mean error vs 9.0% with the hand-set seeds. A seed from balls at
+  hub height as disc area (144 px on E8) put red at 652 against 581 -- the outline's padding
+  is sized from the seed, not just the first crossings. Needs readable bumper numbers:
+  Central Valley's wide shot (robots ~60 px) cannot name robots.
+  Visibility correction (`vis_norm`, off): a robot placed in fewer frames loses shots for being
+  hidden, so divide its shots by (fraction placed) ** a. a 0.5: OPR 6.5% / repeat 6.6%; a 1:
+  6.4 / 7.6; off 7.2 / 4.8. The checks disagree, so it stays off.
 
 ## v0.6.0 — 2026-11-18
 
