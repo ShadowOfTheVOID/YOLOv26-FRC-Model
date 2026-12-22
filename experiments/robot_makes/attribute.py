@@ -198,6 +198,11 @@ def run(cfg, out=None, window=(0.2, 2.0), rename=False):
                     if cfg.get("apex", False) and min(q[1][1] for q in tr["pts"]) > hy - 0.5 * hh:
                         continue
                     tr["done"] = True
+                    if cfg.get("trim", True):
+                        i0 = launch_index(tr["pts"], float(np.median(tr["d"])))
+                        if i0 is None:
+                            break
+                        tr["pts"], tr["t0"] = tr["pts"][i0:], tr["pts"][i0][0]
                     p0 = tr["pts"][0][1]
                     # a ball that starts in an OPPOSING robot (a hopper parked
                     # beside the other hub: E8 88 s, 4065 at the red hub) is
@@ -291,6 +296,18 @@ def run(cfg, out=None, window=(0.2, 2.0), rename=False):
         json.dump({"res": res, "launches": [(round(l[0], 3), l[1], l[2], [round(l[3][0]), round(l[3][1])])
                                             for l in launches], "flights": flights}, open(out, "w"))
     return res
+
+
+def launch_index(pts, d, ahead=6):
+    """Where a ball track starts moving: the first point from which it goes a
+    ball's width in the next 0.1 s; None if it never does. 17-18% of the shots
+    named on E1/E5 and 32-38% of the unnamed began on a ball lying still (on
+    the floor, in a hopper) whose track later jumped to one in flight, so the
+    shooter was looked up at the wrong time and place."""
+    for i in range(len(pts) - ahead):
+        if math.dist(pts[i][1], pts[i + ahead][1]) >= d:
+            return i
+    return None
 
 
 def as_of(past, t0, keep_s=1.5):

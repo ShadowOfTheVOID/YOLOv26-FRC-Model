@@ -90,40 +90,6 @@ def find_hubs(video, out_jpg):
     return found
 
 
-HISTORY_SD = 0.55
-
-
-def share_range(launches, roster, n=1000, seed=0, unseen=None, prior=None):
-    """10th-90th percentile of each robot's share of its alliance's shots,
-    resampling the seen shots with replacement.
-
-    With `unseen` ({alliance: count}) and `prior`, the unseen part is split by
-    TBA history that may itself be off by HISTORY_SD per robot. That value is
-    calibrated: hiding shots we had named, the range held the true split 29%
-    of the time with history taken as exact, 76% at 0.5 and 87% at 0.7.
-    Shots credited to the wrong robot are not in it."""
-    import numpy as np
-    rng = np.random.default_rng(seed)
-    lo, hi = {}, {}
-    for al in ("blue", "red"):
-        ts = roster[al]
-        who = np.array([l[1] for l in launches if l[1] in ts])
-        if len(who) == 0:
-            lo.update({t: 0.0 for t in ts}); hi.update({t: 0.0 for t in ts})
-            continue
-        draw = rng.choice(who, (n, len(who)))
-        s = np.stack([(draw == t).mean(1) for t in ts], 1)
-        u = (unseen or {}).get(al, 0)
-        if u and any(t in (prior or {}) for t in ts):
-            from prior import split_unseen
-            h = split_unseen({t: 0 for t in ts}, 1, prior)
-            h = np.array([h[t] for t in ts]) * np.exp(rng.normal(0, HISTORY_SD, (n, len(ts))))
-            s = (len(who) * s + u * h / h.sum(1, keepdims=True)) / (len(who) + u)
-        for k, t in enumerate(ts):
-            lo[t], hi[t] = float(np.percentile(s[:, k], 10)), float(np.percentile(s[:, k], 90))
-    return lo, hi
-
-
 def box(s):
     v = [int(x) for x in s.split(",")]
     assert len(v) == 4, "hub box is x,y,w,h"
@@ -230,36 +196,37 @@ def main():
         pass
     print(f"\nalliance makes ({src}): blue {total['blue']}  red {total['red']}")
     full = json.load(open(p["out"]))
-    # About half the shots reaching a hub cannot be traced to a robot. They
-    # are split by what each team usually scores (TBA, earlier matches only).
-    # hide_test.py: hiding shots we had named, this gave back the split to
-    # 4.9% against 7.8% for splitting them like the seen ones.
+    # About half the shots reaching a hub cannot be traced to a robot. Each
+    # goes to the robot of the named shots around it (a robot fires a
+    # stream), else by what each team usually scores (TBA, earlier matches
+    # only). burst_test.py and hide_test.py measure both.
     unseen = {al: sum(1 for x in full["flights"] if x[1] == al and x[2] is None) for al in ("blue", "red")}
     usual = {}
     if a.match:
-        from prior import priors, split_unseen
+        from prior import priors
         try:
             usual = priors(a.match, roster, tba)
         except Exception as e:
-            print(f"  no TBA history ({e}); unseen shots split like the seen ones")
-    lo, hi = share_range(full["launches"], roster, unseen=unseen, prior=usual)
+            print(f"  no TBA history ({e}); unseen shots lean on the seen ones")
+    from prior import estimate
+    slots = np.load(str(p["out"]).replace(".json", "_slots.npy"))
+    lo, hi, shares = {}, {}, {}
+    for al in ("blue", "red"):
+        e, l, h = estimate(full["flights"], al, roster[al], usual, slots, fps, n=200)
+        shares.update(e); lo.update(l); hi.update(h)
     out, seen_only = {}, {}
     print("                 estimate   (80% range)   video only   shots seen   usual/match")
     for al in ("blue", "red"):
         seen = {t: sum(1 for l in full["launches"] if l[1] == t) for t in roster[al]}
         n = sum(seen.values())
-        if usual:
-            share = split_unseen(seen, unseen[al], usual)
-        else:
-            share = {t: seen[t] / n if n else 0 for t in seen}
         for t in roster[al]:
-            out[t] = share[t] * total[al]
+            out[t] = shares[t] * total[al]
             seen_only[t] = seen[t] / n * total[al] if n else 0
             r = f"{lo[t] * total[al]:.0f}-{hi[t] * total[al]:.0f}"
             print(f"  {al:4} {t:>5}  makes {out[t]:6.0f}   {r:>11}   {seen_only[t]:10.0f}   {seen[t]:10}   "
                   + (f"{usual[t]:11.0f}" if t in usual else "          -"))
         print(f"       {unseen[al]} of {unseen[al] + n} {al} shots had no visible shooter"
-              + (": split by TBA history" if usual else ""))
+              + ": estimated from the shots around them" + (" and TBA history" if usual else ""))
     al_of = {t: al for al in ("blue", "red") for t in roster[al]}
     json.dump({"match": a.match, "roster": roster, "alliance_makes": total, "source": src,
                "makes_by_robot": {str(t): round(v, 1) for t, v in out.items()},

@@ -5614,7 +5614,6 @@ def test_robot_makes_scouting():
     sys.path.insert(0, str(root / "experiments" / "robot_makes"))
     import attribute as A
     import guess_teams as G
-    import scout_match as S
     roster = {4065: "blue", 4414: "blue", 1323: "blue", 8613: "red", 6800: "red", 254: "red"}
     check("robot_makes: a doubled digit still names 1323", A.to_team("13123", roster) == 1323)
     check("robot_makes: an upside-down bumper names 4065", A.to_team("S90h", roster) == 4065)
@@ -5652,13 +5651,6 @@ def test_robot_makes_scouting():
     finally:
         G.tba = saved
 
-    ros = {"blue": [1, 2, 3], "red": [4, 5, 6]}
-    launches = [[0, 1, "x", [0, 0]]] * 60 + [[0, 2, "x", [0, 0]]] * 30 + [[0, 3, "x", [0, 0]]] * 10 + [[0, 4, "x", [0, 0]]] * 5
-    lo, hi = S.share_range(launches, ros)
-    check("robot_makes: range brackets the share", lo[1] < 0.6 < hi[1] and lo[3] < 0.1 < hi[3])
-    check("robot_makes: fewer shots, wider range", (hi[3] - lo[3]) / 0.1 > (hi[1] - lo[1]) / 0.6)
-    check("robot_makes: a robot never seen shooting has share 0", hi[5] == 0 and lo[4] == 1.0)
-
     # shots with no visible shooter, split by what each team usually scores
     from prior import fuel_opr, split_unseen
     sh = split_unseen({1: 50, 2: 50, 3: 0}, 100, {1: 100, 2: 100, 3: 200})
@@ -5678,10 +5670,28 @@ def test_robot_makes_scouting():
     o = fuel_opr(ms, before=50)
     check("robot_makes: history recovers each team's rate", all(abs(o[k] - v) < 1e-6 for k, v in rate.items()))
     check("robot_makes: history ignores this match and later ones", max(o.values()) < 100)
-    l1, h1 = S.share_range(launches, ros, unseen={"blue": 100}, prior={1: 1, 2: 1, 3: 8})
-    est = split_unseen({1: 60, 2: 30, 3: 10}, 100, {1: 1, 2: 1, 3: 8})
-    check("robot_makes: the range holds its own estimate", all(l1[t] < est[t] < h1[t] for t in (1, 2, 3)))
-    check("robot_makes: unseen shots widen the range", h1[3] - l1[3] > hi[3] - lo[3])
+    from attribute import launch_index
+    still = [(i / 60, (500, 400)) for i in range(20)]
+    fly = [(20 / 60 + i / 60, (500 + 12 * i, 400 - 12 * i)) for i in range(15)]
+    check("robot_makes: a shot starts when the ball starts moving", 13 <= launch_index(still + fly, 15) <= 20)
+    check("robot_makes: a ball already flying is not trimmed", launch_index(fly, 15) == 0)
+    check("robot_makes: a parked ball is not a shot", launch_index(still, 15) is None)
+    from prior import estimate, who_shot
+    pts = lambda t, vx: [[t + i / 60, 900 + vx * i / 60, 300] for i in range(10)]
+    fl = lambda t, team, vx: [t, "blue", team, pts(t, vx)]
+    named = [fl(10 + i / 10, 1, 400) for i in range(5)] + [fl(30 + i / 10, 2, -400) for i in range(5)]
+    P = who_shot(named, [fl(10.25, None, 400), fl(30.25, None, -400), fl(60, None, 0)], [1, 2, 3], {1: 100, 2: 100, 3: 300})
+    check("robot_makes: a shot inside a stream is that robot's", P[0].argmax() == 0 and P[1].argmax() == 1)
+    check("robot_makes: a shot alone follows TBA history", abs(P[2][2] - 0.6) < 1e-9)
+    P = who_shot([], [fl(60, None, 0)], [1, 2], {1: 100, 2: 100}, np.array([[True, False]]))
+    check("robot_makes: a robot in view and not traced to is less likely", P[0][1] > P[0][0] > 0)
+    flights = named + [fl(60 + i, None, 0) for i in range(10)]
+    e, lo, hi = estimate(flights, "blue", [1, 2, 3], {1: 100, 2: 100, 3: 300}, n=100)
+    check("robot_makes: shares add up and sit in their range",
+          abs(sum(e.values()) - 1) < 1e-9 and all(lo[t] <= e[t] <= hi[t] for t in e))
+    e, _, _ = estimate(flights, "blue", [1, 2, 3], {})
+    check("robot_makes: no history falls back on the seen split", abs(e[1] - 0.5) < 1e-3 and e[3] < 1e-3)
+    check("robot_makes: no shots at all is zero, not a crash", estimate([], "red", [4, 5, 6], {})[0][4] == 0)
 
 
 def main() -> int:

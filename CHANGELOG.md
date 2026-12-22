@@ -126,6 +126,21 @@ the build rather than publishing an empty release.
   hold the hidden truth about 80% of the time (29% with history taken as exact). The OPR check
   in `evaluate.py` cannot judge this output: it now contains OPR. `scouting.json` keeps
   `makes_video_only` beside the estimate.
+  **A shot starts when the ball starts moving** (`attribute.launch_index`). 17-18% of named and
+  32-38% of unnamed shots on E1/E5 began on a parked ball (floor, hopper) whose track later
+  jumped to one in flight, so the shooter was looked up at the wrong time and place. Shots with a
+  named shooter E8/E4/E1/E5 42/37/45/56% -> 49/43/47/60%, repeat alliances 5.3% -> 3.4%, OPR
+  7.3% -> 7.1% (video only; not tuned on them).
+  **Unnamed shots lean on the named ones around them** (`prior.who_shot`): a robot fires a
+  stream, and the named shot nearest in time to another is the same robot's 72-92% of the time.
+  The rest follows TBA history, halved for a robot that was in view and not traced to.
+  `burst_test.py`, share error after hiding shots: scattered ones 4.0% -> 2.1%, right robot for
+  about 70% of them (47% before); 5 s stretches with the robot out of view 4.7% -> 4.8%, no gain,
+  and there the 80% range holds only about 70% of the time. Replaces `share_range`.
+  `check_clips.py` makes one offline page of 40 random shots to answer yes / no / can't tell, for
+  a first real who-shot-it accuracy without a hand count. Not wired in: bumpers read from the
+  hub close-up strip, which would name a robot near only 20 of 726 (E5) and 31 of 641 (E8)
+  unnamed shots.
 
 ## v0.6.0 — 2026-11-18
 
