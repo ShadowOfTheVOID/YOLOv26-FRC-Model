@@ -114,6 +114,18 @@ the build rather than publishing an empty release.
   (it never chose the GPU) and copies boxes to the CPU first (`.numpy()` on a GPU tensor
   raises; every run so far was on CPU). Tests: bumper reads to teams, the match guess against
   a fake TBA (six teams beat five, replays split by hub totals), the range.
+  **Shots with no visible shooter are split by what each team usually scores** (`prior.py`: fuel
+  OPR at its latest event, only matches played before this one; for Einstein, its division).
+  43-64% of shots reaching a hub have no named shooter and used to be split like the named ones.
+  `hide_test.py` hides named shots in 5 s stretches, as often as each robot is really out of
+  view, and measures how far each rule lands from the split before hiding: as before 7.8%,
+  scaled up by time out of view 7.2%, TBA history alone 7.2%, **seen + history 4.9%**, no worse
+  on any of 8 alliances (5.0% vs 7.2% when all robots are hidden equally). The target is the
+  video's own split, so this does not show that split is right, and some unnamed flights are
+  passes, not shots. The 80% ranges assume history is off by 55% per robot, set so that they
+  hold the hidden truth about 80% of the time (29% with history taken as exact). The OPR check
+  in `evaluate.py` cannot judge this output: it now contains OPR. `scouting.json` keeps
+  `makes_video_only` beside the estimate.
 
 ## v0.6.0 — 2026-11-18
 

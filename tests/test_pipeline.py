@@ -5659,6 +5659,30 @@ def test_robot_makes_scouting():
     check("robot_makes: fewer shots, wider range", (hi[3] - lo[3]) / 0.1 > (hi[1] - lo[1]) / 0.6)
     check("robot_makes: a robot never seen shooting has share 0", hi[5] == 0 and lo[4] == 1.0)
 
+    # shots with no visible shooter, split by what each team usually scores
+    from prior import fuel_opr, split_unseen
+    sh = split_unseen({1: 50, 2: 50, 3: 0}, 100, {1: 100, 2: 100, 3: 200})
+    check("robot_makes: unseen shots follow TBA history", abs(sh[3] - 0.25) < 1e-9 and abs(sum(sh.values()) - 1) < 1e-9)
+    check("robot_makes: no history keeps the seen split", split_unseen({1: 3, 2: 1, 3: 0}, 9, {})[1] == 0.75)
+    check("robot_makes: a team with no history gets its partners' average",
+          abs(split_unseen({1: 0, 2: 0, 3: 0}, 1, {1: 100, 2: 200})[3] - 1 / 3) < 1e-9)
+    rate = {"a": 10, "b": 20, "c": 30, "d": 40, "e": 50, "f": 60}
+    ms = []
+    for i, b in enumerate(["abc", "abd", "abe", "acd", "ace", "ade", "bcd", "bce"]):
+        r = "".join(k for k in "abcdef" if k not in b)
+        ms.append({"actual_time": i + 1, "alliances": {"blue": {"team_keys": list(b)}, "red": {"team_keys": list(r)}},
+                   "score_breakdown": {al: {"hubScore": {"totalCount": sum(rate[k] for k in ks)}}
+                                       for al, ks in (("blue", b), ("red", r))}})
+    ms.append({**ms[0], "actual_time": 99, "score_breakdown": {
+        al: {"hubScore": {"totalCount": 9999}} for al in ("blue", "red")}})
+    o = fuel_opr(ms, before=50)
+    check("robot_makes: history recovers each team's rate", all(abs(o[k] - v) < 1e-6 for k, v in rate.items()))
+    check("robot_makes: history ignores this match and later ones", max(o.values()) < 100)
+    l1, h1 = S.share_range(launches, ros, unseen={"blue": 100}, prior={1: 1, 2: 1, 3: 8})
+    est = split_unseen({1: 60, 2: 30, 3: 10}, 100, {1: 1, 2: 1, 3: 8})
+    check("robot_makes: the range holds its own estimate", all(l1[t] < est[t] < h1[t] for t in (1, 2, 3)))
+    check("robot_makes: unseen shots widen the range", h1[3] - l1[3] > hi[3] - lo[3])
+
 
 def main() -> int:
     for fn in (test_cuts, test_clustering, test_crop_bands, test_formats,
