@@ -135,10 +135,16 @@ def estimate(flights, alliance, teams, usual, slots=None, fps=60.0, n=0, sd=0.55
     if n:
         rng = np.random.default_rng(seed)
         cols = [np.array([x[2] == t for x in named], bool) for t in teams]
+        blk = np.unique([int(x[0] // 5) for x in named], return_inverse=True)[1] if named else None
+        nb = int(blk.max()) + 1 if named else 0
         D = []
         for _ in range(n):
-            w = rng.multinomial(len(named), np.full(len(named), 1 / len(named))) if named else None
-            s = np.array([w[c].sum() for c in cols], float) if named else seen
+            # whole 5 s blocks: shots come in bursts, and drawing them one by
+            # one made ranges that held the truth 70% of the time, not 80%
+            w = np.bincount(rng.integers(0, nb, nb), minlength=nb)[blk] if named else None
+            if named and not w.any():
+                w = None
+            s = np.array([w[c].sum() for c in cols], float) * len(named) / max(w.sum(), 1) if w is not None else seen
             D.append(one(s, {t: v * np.exp(rng.normal(0, sd)) for t, v in u.items()}, w))
         lo, hi = np.percentile(D, [10, 90], axis=0)
     z = lambda a: {t: float(v) for t, v in zip(teams, a)}

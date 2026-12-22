@@ -5670,6 +5670,16 @@ def test_robot_makes_scouting():
     o = fuel_opr(ms, before=50)
     check("robot_makes: history recovers each team's rate", all(abs(o[k] - v) < 1e-6 for k, v in rate.items()))
     check("robot_makes: history ignores this match and later ones", max(o.values()) < 100)
+    from smooth_names import smooth
+    # two robots parked 800 px apart; one doubtful crop says they swapped
+    M = np.array([[f, x, 300, x + 100, 380, 1] for f in range(0, 30, 3) for x in (200, 1000)], float)
+    P = np.array([[0.9, 0.05, 0.05], [0.05, 0.9, 0.05]] * 10); P[8], P[9] = [0.3, 0.65, 0.05], [0.65, 0.3, 0.05]
+    fr = [(f, [2 * k, 2 * k + 1]) for k, f in enumerate(range(0, 30, 3))]
+    got = smooth(fr, P, M)
+    check("robot_makes: a name does not jump to another robot for one frame", got[8] == 0 and got[9] == 1)
+    P[8:, 0], P[8:, 1] = [0.05, 0.9] * 6, [0.9, 0.05] * 6
+    got = smooth(fr, P, M)
+    check("robot_makes: lasting evidence does move a name", got[18] == 1 and got[19] == 0)
     from attribute import launch_index
     still = [(i / 60, (500, 400)) for i in range(20)]
     fly = [(20 / 60 + i / 60, (500 + 12 * i, 400 - 12 * i)) for i in range(15)]

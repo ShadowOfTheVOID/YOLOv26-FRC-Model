@@ -137,7 +137,11 @@ def main():
         t = A.to_team(text, roster)
         if t is not None:
             reads[int(f)].append(((x1, y1, x2, y2), t, sc))
-    ident = A.appearance_names(cfg, roster, reads, gap_s=0, fps=cfg["fps"], hold=False)
+    if cfg.get("smooth", True):
+        from smooth_names import names
+        ident = names(cfg)
+    else:
+        ident = A.appearance_names(cfg, roster, reads, gap_s=0, fps=cfg["fps"], hold=False)
     named = defaultdict(list)
     for f in sorted(ident):
         for tm, b in ident[f].items():

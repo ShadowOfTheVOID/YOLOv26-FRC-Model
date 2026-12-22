@@ -140,7 +140,7 @@ def run(cfg, out=None, window=(0.2, 2.0), rename=False):
 
     rob_trk = BallTracker(start_conf=0.3, max_missing=int(0.5 * fps), gate_sizes=0.8)
     ball_trk = BallTracker(start_conf=0.25, max_missing=15, new_gate_sizes=4.0)
-    ident = appearance_names(cfg, roster, reads, cfg.get("gap_s", 3.0), fps) if cfg.get("emb") else None
+    ident = appearance_names(cfg, roster, reads, cfg.get("gap_s", 3.0), fps) if cfg.get("emb") and not cfg.get("fill") else None
     if cfg.get("tracks", False) and cfg.get("emb"):
         ident = track_names(cfg, roster, reads, by, fps)
     if cfg.get("fill"):

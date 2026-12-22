@@ -141,6 +141,15 @@ the build rather than publishing an empty release.
   a first real who-shot-it accuracy without a hand count. Not wired in: bumpers read from the
   hub close-up strip, which would name a robot near only 20 of 726 (E5) and 31 of 641 (E8)
   unnamed shots.
+  **Robots are named over time, not frame by frame** (`smooth_names.py`): a beam search that pays
+  for a name moving faster than a robot can. Names used to jump between teammates (2046 208 times
+  on E1; 20-58% of the shots of six robots were within 0.5 s of a jump). Bumper reads hidden 10 s
+  at a time, settings picked on the other three matches: E8 95.0 -> 96.0%, E4 96.2 -> 96.3%, E1
+  90.3 -> 91.6%, E5 88.1 -> 93.1%. Robots followed through gaps land right 99% of the time (was
+  96-98%). The whole-match checks cannot tell the versions apart (OPR 7.1 -> 7.3%, repeat 3.4 ->
+  4.2%, two repeat alliances). Delete `fill.npy` in an old work folder to get it.
+  The 80% ranges resample 5 s blocks, since shots come in bursts: with a robot out of view for
+  stretches they hold 75-97% of the time per match, against about 70% overall before.
 
 ## v0.6.0 — 2026-11-18
 
